@@ -1,4 +1,5 @@
 // Map events and wiring: Firebase sync, rule evaluation (GM only), pointer interaction.
+import { floorDropped } from "./caves.js";
 import { watch, watchAt, read, readAt, txnAt, put as rawPut, patch as rawPatch, damagePc } from "../store.js";
 import { put, patch } from "./undo.js";
 import { play } from "./fx/fx.js";
@@ -40,9 +41,9 @@ import { initHandouts } from "./handouts.js";
 import { initRollCall } from "./rollcall.js";
 import { initAtmosphere } from "./atmosphere.js";
 import { openTokenPicker } from "./tokenpics.js";
-import { cleanHero } from "./blockfolk-data.js";
-import { fitToToken } from "./blockcreature-data.js";
-import { companionAct, EMOTES, SAYS, restOf } from "./acts.js";
+import { cleanHero } from "../core/blockfolk-data.js";
+import { fitToToken } from "../core/blockcreature-data.js";
+import { companionAct, EMOTES, SAYS, restOf } from "../core/acts.js";
 import { openInventory } from "./inventory.js";
 import { openEquipment } from "./equipment.js";
 import { initMapImage, movableAt, vehicleSolid } from "./mapimg.js";
@@ -52,17 +53,17 @@ import { snap, vehicleAt, moveVehicle, turnVehicle, canTurn, turnOf, removeVehic
 import { initRefImage } from "./refimage.js";
 import { initReplace, openReplace } from "./replace.js";
 import { addBarButton, dropMenu, toolbar, floatWindow } from "./ui.js";
-import { doorSeg } from "./door-segment.js";
+import { doorSeg } from "../core/door-segment.js";
 import { drawObjects, drawTokens, drawTray, drawMap, drawWalls, isPcToken, doorsList, wallPieces, PROPS } from "./draw.js";
 import { torchProps } from "./light-types.js";
-import { propParts } from "./propmodels.js";
+import { propParts } from "../core/propmodels.js";
 import { canReach } from "./reach.js";
 import { initTools, setTool, makeShip, duplicate, snapFor, toolDown, toolMove, toolUp, roofAt, shellAt, fogAt, wallAt, floorAt, settingsFor } from "./tools.js";
 import { renderPanel, openLogic } from "./panel.js";
 import { initAttack, attackOptions, beginAttack, sheetOf, parseDice } from "./attack.js";
 import { openChest } from "./chest.js";
 import { savedItems } from "./blockitem-use.js";
-import library from "./library.js";
+import library from "../core/library.js";
 import { initJoin } from "./join.js";
 import { initLoot } from "./loot.js";
 import { initTable } from "./table.js";
@@ -299,6 +300,8 @@ map.addEventListener("pointermove", (e) => {
   d.setAttribute("transform", `translate(${d.dataset.x} ${d.dataset.y})`);
   S.v3d?.dragToken(d.dataset.id, c);
 });
+// Put down just past the mouth of a cave, a token goes in, or comes out.
+function tokenTo(id, c) { const t = S.tokens[id], lv = t?.lv ?? 0, to = t ? floorDropped(S.map, lv, t, c) : lv; return { [`tokens/${id}/x`]: c.x, [`tokens/${id}/y`]: c.y, ...(to !== lv ? { [`tokens/${id}/lv`]: to } : {}) }; }
 const release = (e) => {
   if (e.button > 0 || toolUp()) return;
   if (ride) return dropVehicle();
@@ -311,7 +314,7 @@ const release = (e) => {
   }
   if (!S.dragging) return;
   const { id, x, y } = S.dragging.dataset; S.dragging = null;
-  if (x != null) patch({ [`tokens/${id}/x`]: +x, [`tokens/${id}/y`]: +y }); else drawTokens();
+  if (x != null) patch(tokenTo(id, { x: +x, y: +y })); else drawTokens();
 };
 // GM right-click: reveal or hide an object (a passed perception roll reveals a trap).
 // Right-click a token (anyone): a menu with its name, HP and actions. A PC's sheet opens only from "View sheet".
@@ -794,7 +797,8 @@ if (!S.isGM) {   // players can look through their character's eyes: drag to loo
     if (d.vehicle) return dropVehicle();
     if (d.moved && d.cell) {
       const path = d.piece === "prop" ? `map/props/${d.id}` : d.piece ? `objects/${d.id}` : `tokens/${d.id}`;
-      patch({ [`${path}/x`]: d.cell.x, [`${path}/y`]: d.cell.y, ...(d.piece === "object" ? { [`${path}/sx`]: d.cell.x, [`${path}/sy`]: d.cell.y } : {}) });
+      if (!d.piece) patch(tokenTo(d.id, d.cell));
+      else patch({ [`${path}/x`]: d.cell.x, [`${path}/y`]: d.cell.y, ...(d.piece === "object" ? { [`${path}/sx`]: d.cell.x, [`${path}/sy`]: d.cell.y } : {}) });
     } else if (d.piece && S.tool === "prop" && e.type === "pointerup") { const g = S.v3d?.groundAt(e.clientX, e.clientY); if (g) toolDown(e, g); }   // a plain click still places
     S.select3d && d.moved && (S.v3d.clearSelection?.());
   };

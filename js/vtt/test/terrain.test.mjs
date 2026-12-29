@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changesOf, corners, groundY, hilly, readHills, shape } from "../terrain.js";
+import { changesOf, corners, groundY, hilly, readHills, shape } from "../../core/terrain.js";
 import { parseGeezMap } from "../geezmap.js";
 import { exportGeezMap } from "../geezmap-export.js";
 
@@ -20,7 +20,7 @@ test("a stroke gives each square its share once, and its changes undo it", () =>
   assert.ok(!shape(map, [9, 9], "raise", 1, new Map(), 0, (x) => x < 5), "off the map nothing happens");
 });
 test("hills survive export and import; rubbish does not", () => {
-  const map = { size: { cols: 9, rows: 9 }, floors: {}, heights: { "1,2": 3, "-1,0": -2 }, slopes: { "1,2": 1 } };
+  const map = { size: { cols: 9, rows: 9 }, floors: {}, heights: { "1,2": 3, "-1,0": -2, "4,4,-1": 0 }, slopes: { "1,2": 1, "4,4,-1": 2 } };
   assert.deepEqual(parseGeezMap(JSON.parse(JSON.stringify(exportGeezMap({ map })))).hills, { heights: map.heights, slopes: map.slopes });
-  assert.deepEqual(readHills({ heights: { "a/b": 1, "1,1": "x", "2,2": 99 } }), { heights: { "2,2": 12 }, slopes: {} });
+  assert.deepEqual(readHills({ heights: { "a/b": 1, "1,1": "x", "2,2": 99 } }), { heights: { "2,2": 60 }, slopes: {} });
 });

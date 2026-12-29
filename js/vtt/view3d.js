@@ -2,7 +2,8 @@
 // another) driven by the live table state. Every floor is drawn, stacked; only the floor you are on gets lights,
 // shadows and detail, the others are cheap dim shells. Prop kit, roofs, picking, ruler, ping and first person come
 // from the GeezSheets 3D view. 1 unit = 1 grid cell = 5 ft = 40 map px. Map (x, y) -> world (x/40, z/40).
-import { HIGHEST, WALL, corners, groundY, hilly } from "./terrain.js";
+import { CELLAR, HIGHEST, WALL, corners, groundY, hilly } from "../core/terrain.js";
+import { cavesOf } from "./caves.js";
 import { mapLights } from "./light-types.js";
 import * as THREE from "three";
 import { MapControls } from "three/addons/controls/MapControls.js";
@@ -15,23 +16,23 @@ import { visibleToPlayer } from "./visibility.js";
 import { isCurrentlyVisible } from "./explored-vtt.js";
 import { getRefImage } from "./refimage.js";
 import { doorSeg } from "./reach.js";
-import { doorKind } from "./door-segment.js";
-import { makeMini, itemOnGround } from "./blockfolk.js";
-import { cleanItem } from "./blockitem-data.js";
+import { doorKind } from "../core/door-segment.js";
+import { makeMini, itemOnGround } from "../core/blockfolk.js";
+import { cleanItem } from "../core/blockitem-data.js";
 import { makeDragon, mindBlast } from "./dragon.js";
 import { buildDebris } from "./destroy-view.js";
-import { cleanHero } from "./blockfolk-data.js";
-import { cleanCreature, PRESETS as MONSTERS } from "./blockcreature-data.js";
-import { SAYS, restOf, RESTS, conditionPose } from "./acts.js";
+import { cleanHero } from "../core/blockfolk-data.js";
+import { cleanCreature, PRESETS as MONSTERS } from "../core/blockcreature-data.js";
+import { SAYS, restOf, RESTS, conditionPose } from "../core/acts.js";
 import { CONDITIONS, conditionsOf } from "./conditions.js";
-import { FLAT_COLOR } from "./codetex.js";
-import { propParts } from "./propmodels.js"; import { modelName } from "./propstate.js";
+import { FLAT_COLOR } from "../core/codetex.js";
+import { propParts } from "../core/propmodels.js"; import { modelName } from "./propstate.js";
 import { SOURCES, statesOf, startOf } from "../puzzle/objects.js";
 import { animate, animKey, animPixels, moves } from "./anim.js";
 import { vehicleImage, vehicleSolid } from "./mapimg.js";
 import { vehicleAt, pivotOf, turnOf, decks } from "./vehicles.js";
-import { shellLoops, shellLevels, shellMask, splitRects } from "./shell.js";
-import { buildRoof } from "./roofs.js";
+import { shellLoops, shellLevels, shellMask, splitRects } from "../core/shell.js";
+import { buildRoof } from "../core/roofs.js";
 import { buildHull } from "./hullmodel.js";
 import { floorTile, TILE } from "./floor-textures.js";
 import { BLOCKS, SCATTER, layFloor, scatterFloor } from "./floor-blocks.js";
@@ -134,18 +135,18 @@ const emberMaterial = (colour = "1.0, 0.25 + 0.45 * vLife, 0.05", spread = "0.18
 });
 
 // The painted look: walls, floors, doors and roofs drawn in code.
-const glb = (await import("./glbart.js")).loadArt(THREE, lit);
+const glb = (await import("../core/glbart.js")).loadArt(THREE, lit);
 // The brick look: floors, walls, doors and figures built from bricks instead. The GM picks it for the whole table; the
 // browser remembers it so the next load starts right, and ?look=brick or ?look=classic overrides it. The brick code
 // only loads when it is on.
 const chosenLook = new URLSearchParams(location.search).get("look") || stored("look", "classic");
 document.documentElement.dataset.look = chosenLook;
 const brick = chosenLook === "brick" ? (await import("./brickart.js")).brickArt(THREE, { lit, glb }) : null;
-const brickCreature = brick && (await import("./brickmini.js")).brickCreature;
+const brickCreature = brick && (await import("../core/brickmini.js")).brickCreature;
 const bakeFigure = brick && (await import("./bake.js")).bake; // one draw call per brick figure
 const bake = (group, ghost) => bakeFigure(group, ghost, ...(Q.blocks ? [0.03, 0.09] : [0.07, 0.12])); // rougher on the low setting
 // heroes become Blockfolk 2 minifigs; if their STL files do not load, they keep the old figure
-const { brickHero, brickMonster } = brick ? await import("./brickhero.js").catch((e) => (console.warn("brick heroes", e.message), {})) : {};
+const { brickHero, brickMonster } = brick ? await import("../core/brickhero.js").catch((e) => (console.warn("brick heroes", e.message), {})) : {};
 
 /* ---------------- scene, renderer, camera ---------------- */
 const scene = new THREE.Scene(); scene.background = new THREE.Color(); scene.fog = new THREE.Fog(0x000000, 40, 120);
@@ -266,19 +267,20 @@ function closest(x, z, s) {
 const random = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const dummy = new THREE.Object3D();
 const matrix = (x, y, z, ry, sx, sy, sz) => { dummy.position.set(x, y, z); dummy.rotation.set(0, ry, 0); dummy.scale.set(sx, sy, sz); dummy.updateMatrix(); return dummy.matrix.clone(); };
-// Hills: how high the ground is, in cells. Only the ground floor has them. Straight down the table lies flat, so everything
+// Hills: how high the ground is, in cells, over where that floor lies flat. Only the ground and the caves on floor -1 have them. Straight down the table lies flat, so everything
 // drawn there lands on the right square. shortcut: the brick look stays flat too, give brickart.js the corners to change that
-const terrainOn = () => !brick && !topDown && hilly(S.map), unit = () => WALL_H / WALL;
-const lift0 = (x, z) => (terrainOn() ? groundY(S.map, x, z) * unit() : 0);
+const terrainOn = (lv) => !brick && !topDown && (lv === 0 || lv === -1) && hilly(S.map, lv), unit = () => WALL_H / WALL, flatAt = (lv) => (lv ? CELLAR : 0);
+const liftOn = (lv, x, z) => (terrainOn(lv) ? (groundY(S.map, x, z, lv) - flatAt(lv)) * unit() : 0), cornersOn = (lv, x, y) => corners(S.map, x, y, lv).map((h) => (h - flatAt(lv)) * unit());
 let building = null;   // the floor being built, when it is not the one you are on
-const onHills = () => (building ?? nowLv()) === 0 && terrainOn();
-const lift = (x, z) => (onHills() ? groundY(S.map, x, z) * unit() : 0);
-const cornersAt = (x, y) => corners(S.map, x, y).map((h) => h * unit());
+const floorNow = () => building ?? nowLv(), onHills = () => terrainOn(floorNow());
+const lift = (x, z) => liftOn(floorNow(), x, z);
+const cornersAt = (x, y) => cornersOn(floorNow(), x, y);
 // The ground on both sides of a line: [lowest, highest]
 function footing([x1, z1, x2, z2]) {
   if (!onHills()) return [0, 0];
-  const len = Math.hypot(x2 - x1, z2 - z1) || 1, nx = -(z2 - z1) / len * 0.3, nz = (x2 - x1) / len * 0.3, h = [];
-  for (const t of [0.05, 0.5, 0.95]) for (const s of [-1, 1]) h.push(lift(x1 + (x2 - x1) * t + nx * s, z1 + (z2 - z1) * t + nz * s));
+  const len = Math.hypot(x2 - x1, z2 - z1) || 1, nx = -(z2 - z1) / len * 0.3, nz = (x2 - x1) / len * 0.3, h = [], rock = [], cave = floorNow() === -1 && cavesOf(S.map).squares;
+  for (const t of [0.05, 0.5, 0.95]) for (const s of [-1, 1]) { const x = x1 + (x2 - x1) * t + nx * s, z = z1 + (z2 - z1) * t + nz * s; (cave && !cave.has(`${Math.floor(x)},${Math.floor(z)}`) ? rock : h).push(lift(x, z)); }
+  if (!h.length) h.push(...rock);   // beside a cave is only rock, which has no floor to stand on
   return [Math.min(...h), Math.max(...h)];
 }
 const steps = (seg) => { const n = onHills() ? Math.max(1, Math.round(Math.hypot(seg[2] - seg[0], seg[3] - seg[1]))) : 1; return n === 1 ? [seg] : Array.from({ length: n }, (_, i) => part(seg, i / n, (i + 1) / n)); };   // on hills a wall goes up and down square by square
@@ -549,10 +551,12 @@ function hillGround() {
 // Bare earth where a square ends higher than the one beside it, and down to the slab round the edge of the map.
 function cliffs(into, like) {
   const { cols, rows, x: x0, y: y0 } = mapSize(), pos = [], uv = [], low = lowest() - 0.05, inside = (x, y) => x >= x0 && y >= y0 && x < x0 + cols && y < y0 + rows;
+  const mouth = new Set(floorNow() === 0 ? cavesOf(S.map).holes.map((h) => `${h.cx},${h.cy}>${h.x},${h.y}`) : []);
   for (let y = y0; y < y0 + rows; y++) for (let x = x0; x < x0 + cols; x++) {
     const h = cornersAt(x, y);
     for (const [dx, dy, a, b, c, d, p, q] of [[0, -1, 1, 0, 2, 3, [1, 0], [0, 0]], [1, 0, 2, 1, 3, 0, [1, 1], [1, 0]], [0, 1, 3, 2, 0, 1, [0, 1], [1, 1]], [-1, 0, 0, 3, 1, 2, [0, 0], [0, 1]]]) {
-      const o = inside(x + dx, y + dy) ? cornersAt(x + dx, y + dy) : null, [l, r] = o ? [o[c], o[d]] : [low, low];   // the neighbour's height at the same two corners
+      const o = inside(x + dx, y + dy) ? cornersAt(x + dx, y + dy) : null; let [l, r] = o ? [o[c], o[d]] : [low, low];   // the neighbour's height at the same two corners
+      if (mouth.has(`${x},${y}>${x + dx},${y + dy}`)) { const under = corners(S.map, x, y, -1).map((v) => (v + WALL) * unit()); l = Math.max(l, under[a]); r = Math.max(r, under[b]); }   // the mouth of a cave stays open
       if (h[a] - l < 0.001 && h[b] - r < 0.001) continue;
       const P = [x + p[0], h[a], y + p[1]], Q2 = [x + q[0], h[b], y + q[1]], A = [P[0], Math.min(l, h[a]), P[2]], B = [Q2[0], Math.min(r, h[b]), Q2[2]];
       for (const [v, u] of [[P, 0], [A, 0], [B, 1], [P, 0], [B, 1], [Q2, 1]]) { pos.push(...v); uv.push(u, v[1]); }
@@ -565,9 +569,9 @@ function cliffs(into, like) {
 function lowest() { const { cols, rows, x, y } = mapSize(); let low = 0; for (let j = y; j < y + rows; j++) for (let i = x; i < x + cols; i++) low = Math.min(low, ...cornersAt(i, j)); return low; }
 // Straight down there is no telling high from low, so high ground is lighter and low ground darker.
 function heightShade() {
-  if (!topDown || brick || nowLv() !== 0 || !hilly(S.map)) return;
+  const lv = nowLv(); if (!topDown || brick || (lv !== 0 && lv !== -1) || !hilly(S.map, lv)) return;
   const { cols, rows, x: x0, y: y0 } = mapSize(), c = document.createElement("canvas"); c.width = cols; c.height = rows; const g = c.getContext("2d");
-  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) { const h = groundY(S.map, x0 + x + 0.5, y0 + y + 0.5); if (h) { g.fillStyle = h > 0 ? `rgba(255,240,205,${Math.min(0.55, h * 0.07 + 0.06)})` : `rgba(0,0,20,${Math.min(0.6, 0.08 - h * 0.08)})`; g.fillRect(x, y, 1, 1); } }
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) { const h = groundY(S.map, x0 + x + 0.5, y0 + y + 0.5, lv) - flatAt(lv); if (h) { g.fillStyle = h > 0 ? `rgba(255,240,205,${Math.min(0.55, h * 0.07 + 0.06)})` : `rgba(0,0,20,${Math.min(0.6, 0.08 - h * 0.08)})`; g.fillRect(x, y, 1, 1); } }
   const map = new THREE.CanvasTexture(c); map.magFilter = THREE.NearestFilter; map.colorSpace = THREE.SRGBColorSpace;
   ground(world, fogged(new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false })), 0.03);
 }
@@ -799,9 +803,11 @@ function wallPlanks([x1, z1, x2, z2], H, rnd, into) {
   put(0, len, H + 0.045, 0.09, THICK + 0.07, 1.15);
 }
 function buildWalls(H) {
+  const storey = H;
   const blocks = [], boards = [], posts = [], spires = [], rnd = random(7), moss = new THREE.Color(0x1f2b16), pieces = new Map(); // pieces: GLB model -> where
   const piece = (model, m) => { if (!pieces.has(model)) pieces.set(model, []); pieces.get(model).push({ m }); };
-  for (const { seg: [x1, z1, x2, z2], mat: m } of brick ? [] : data.walls) {
+  for (const { seg: [x1, z1, x2, z2], mat: m, h: high } of brick ? [] : data.walls) {
+    const H = high ? storey * high / WALL : storey;
     const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz), ry = along(dx, dz);
     if (len < 0.01) continue;
     if (glb) { // the GLB wall is 1 long and 1.5 high
@@ -841,6 +847,12 @@ function buildWalls(H) {
     if (joints.get(key(x, z))?.wood) return boards.push({ m: matrix(x, h / 2, z, 0, r * 0.3, h, r * 0.3), c: new THREE.Color(WALL_COL.wood).multiplyScalar(0.75) });
     const c = stone(x, z, rnd), spin = rnd() * 6; posts.push({ m: matrix(x, h / 2, z, spin, r, h, r), c }); spires.push({ m: matrix(x, h + 0.13 * r, z, spin, r, r, r), c: c.clone().multiplyScalar(0.75) }); };
   if (!glb) for (const { x, z, dirs } of joints.values()) if (dirs.length !== 2 || dirs[0][0] * dirs[1][0] + dirs[0][1] * dirs[1][1] > -0.9) post(x, z, 1, H + 0.16);
+  for (const d of data.doors) {   // a gate in a tall wall: the wall goes on over it
+    const [x1, z1, x2, z2] = d.seg, high = Math.max(0, ...data.walls.filter((w) => w.h > WALL && [0, 2].some((i) => [0, 2].some((k) => Math.hypot(w.seg[i] - d.seg[k], w.seg[i + 1] - d.seg[k + 1]) < 0.1))).map((w) => w.h)), over = storey * (high / WALL - 1);
+    if (brick || over <= 0.01) continue;
+    const y = footing(d.seg)[1] + storey, len = Math.hypot(x2 - x1, z2 - z1), ry = along(x2 - x1, z2 - z1), at = [(x1 + x2) / 2, (z1 + z2) / 2];
+    if (glb) piece(glb.wall(d.o.mat || BARE_WALL), matrix(at[0], y, at[1], ry, len, over / 1.5, 1)); else blocks.push({ m: matrix(at[0], y + over / 2, at[1], ry, len, over, THICK), c: stone(...at, rnd, d.o.mat) });
+  }
   const frameModel = glb?.frame;
   if (onHills()) for (const d of data.doors) { const [x1, z1, x2, z2] = d.seg, [lo, hi] = footing(d.seg); if (hi - lo > 0.01 && d.kind !== "secret") piece(glb.wall("earth"), matrix((x1 + x2) / 2, lo, (z1 + z2) / 2, along(x2 - x1, z2 - z1), Math.hypot(x2 - x1, z2 - z1), (hi - lo) / 1.5, 1)); }   // a doorstep down to the lower side
   if (brick) brick.walls(world, data.walls, data.doors, H, mapSize(), BARE_WALL);
@@ -1025,7 +1037,7 @@ function plan(lv) {
   }));
   for (const d of doors) d.draw = brick ? brick.onRow(d.seg, mapSize()) : d.seg;   // where the leaf is drawn
   const cutters = doors.map((d) => d.o), walls = [], gone = [];   // hidden walls block nothing; only the GM sees them
-  for (const [id, w] of Object.entries(S.map.walls || {})) if (lvOf(w) === lv) for (const p of wallPieces(w, cutters)) (w.hidden ? gone : walls).push({ id, mat: w.mat, seg: p.map((v) => v / U) });
+  for (const [id, w] of Object.entries(S.map.walls || {})) if (lvOf(w) === lv) for (const p of wallPieces(w, cutters)) (w.hidden ? gone : walls).push({ id, mat: w.mat, h: w.h, seg: p.map((v) => v / U) });
   for (const d of doors) if (d.kind === "secret" && !isOpenDoor(d.o)) walls.push({ id: null, door: d.id, mat: d.o.mat, seg: d.seg }); // a secret door looks like wall
   return { doors, walls, gone };
 }
@@ -1043,6 +1055,14 @@ function ceiling(into, lv) {
   for (let x = 0; x < cols; x++) g.fillRect(x, 0, 0.05, rows);
   for (let y = 0; y < rows; y++) g.fillRect(0, y, cols, 0.05);
   ground(into, new THREE.MeshBasicMaterial({ map: floorTexture(c), alphaTest: 0.5, side: THREE.DoubleSide }), -0.15);   // down onto the wall tops, no slit of sky between
+}
+// The rock over the caves, as high above their floor as a wall, and the land outside as you see it through their mouths.
+function caveRoof(into) {
+  const { squares } = cavesOf(S.map), pos = [], down = floorGap(); building = -1;
+  for (const k of squares) { const [x, y] = k.split(",").map(Number), [a, b, c, d] = cornersAt(x, y).map((h) => h + WALL_H - down); pos.push(x, a, y, x + 1, b, y, x + 1, c, y + 1, x, a, y, x + 1, c, y + 1, x, d, y + 1); }
+  building = 0; const geo = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
+  into.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x2c2a30, side: THREE.DoubleSide })));
+  ground(into, dimmed(new THREE.MeshLambertMaterial({ map: floorTexture(floorCanvas(0, Math.min(Q.other, renderer.capabilities.maxTextureSize), true)) }), allSeen));
 }
 function maskFor(lv) {
   const { cols, rows } = mapSize();
@@ -1063,7 +1083,7 @@ function otherFloor(lv, bottom) {
   shell.position.y = (lv - nowLv()) * floorGap(); others.add(shell);
   const town = !!S.map.showBuildings, faded = (m, solid) => { if (above && !fp && !town && !solid) Object.assign(m, { transparent: true, opacity: 0.2, depthWrite: false }); return dimmed(m, solid || town || (above && fp) ? allSeen : mask); }; // floors overhead are see-through, except under a roof, in first person and Show buildings
   const roofed = ([x1, y1, x2, y2]) => above && Object.values(S.map.shells || {}).some((a) => { const x = (x1 + x2) / 2 * U, y = (y1 + y2) / 2 * U; return !a.open && x >= a.x && x <= a.x + a.w && y >= a.y && y <= a.y + a.h; });
-  if (above && fp) ceiling(shell, lv);
+  if (above && fp) { if (lv === 0 && nowLv() === -1 && terrainOn(-1)) caveRoof(shell); else ceiling(shell, lv); }
   if (!above) ground(shell, moving(dimmed(new THREE.MeshLambertMaterial({ map: floorTexture(floorCanvas(lv, Math.min(Q.other, renderer.capabilities.maxTextureSize), bottom)), alphaTest: bottom ? 0 : 0.5 }), mask), lv));
   if (bottom && !above) slab(shell);
   if (!above) buildVehicles(shell, lv, (look) => dimmed(new THREE.MeshLambertMaterial(look), mask));
@@ -1101,7 +1121,7 @@ function buildRubble() {
       if (fresh) quakeUntil = performance.now() + QUAKE_MS * (d.fell ? 4 : 1.5);
     }
     const made = buildDebris(d, { bricks: !!brick, gap: floorGap(), material: (color) => lit(new THREE.MeshLambertMaterial({ flatShading: true, ...(color && { color }) })) });
-    made.group.position.y = (lvOf(d) - nowLv()) * floorGap() + (lvOf(d) === 0 ? lift0(d.x / U, d.y / U) : 0); world.add(made.group);
+    made.group.position.y = (lvOf(d) - nowLv()) * floorGap() + liftOn(lvOf(d), d.x / U, d.y / U); world.add(made.group);
     const step = () => { if (!made.group.parent?.parent || !made.pose((performance.now() - blasts.get(id)) / 1000)) anims.delete(step); renderer.shadowMap.needsUpdate = true; dirty = true; };
     if (made.pose((performance.now() - blasts.get(id)) / 1000)) anims.add(step);
   }
@@ -1116,7 +1136,7 @@ function signature() {
   const pictures = levels().map((l) => { const p = pictureOf(l); return p && [l, p.url.length, p.url.slice(-32), !!cachedImage(p.url)]; });
   const images = Object.values(S.map.images || {}).map((a) => [a, !!(a?.url && cachedImage(a.url))]);
   const vehicles = Object.values(S.map.vehicles || {}).map((a) => [a, !!vehicleImage(a)]);
-  return JSON.stringify([!!fp, occupied(), cols, rows, x, y, lv, level, WALL_H, S.map.floors, S.map.walls, props, S.map.roofs, S.map.shells, S.map.labels, S.map.holes, S.map.anims, hilly(S.map) && [S.map.heights, S.map.slopes, topDown], S.map.blank, !!S.map.showBuildings, S.map.debris, images, vehicles, pictures, objects]);
+  return JSON.stringify([!!fp, occupied(), cols, rows, x, y, lv, level, WALL_H, S.map.floors, S.map.walls, props, S.map.roofs, S.map.shells, S.map.labels, S.map.holes, S.map.anims, (hilly(S.map) || hilly(S.map, -1)) && [S.map.heights, S.map.slopes, topDown], S.map.blank, !!S.map.showBuildings, S.map.debris, images, vehicles, pictures, objects]);
 }
 function buildStatic() {
   const { cols, rows, x: x0, y: y0 } = mapSize(), sig = signature();
@@ -1465,7 +1485,7 @@ function placeToken(e) {
   for (const s of e.tags) { s.position.y = topDown ? 0.12 : 0.28; s.center.set(0.5, -(top + s.userData.lift) / s.scale.y); }
 }
 let walkingId = null;
-const tokenY = (e, t) => e.base + (lvOf(t) === 0 ? lift0(e.group.position.x, e.group.position.z) : 0);   // standing on the hill
+const tokenY = (e, t) => e.base + liftOn(lvOf(t), e.group.position.x, e.group.position.z);   // standing on the hill
 const followed = new THREE.Vector3(NaN, 0, 0); // where the walker was when the view last centred on it
 function syncTokens() {
   const seen = new Set();
@@ -1835,7 +1855,7 @@ function loop(now) {
     if (e.aura && Q.flicker && !calm.matches) { e.aura.rotation.y = now / 900; e.aura.children.forEach((w, i) => { if (i > 2) w.scale.y = 0.8 + 0.35 * Math.sin(now / 170 + i * 2); }); hovering = true; }
     if (e.hover) { const floats = Q.flicker && !calm.matches && !e.frozen && e.posed !== "sit" && e.posed !== "sleep"; e.hover(floats ? now / 1000 : 0); hovering ||= floats; }
   }
-  if (fp) { const t = S.tokens[fp.id]; if (!t) setFirstPerson(null); else { camera.position.lerp(new THREE.Vector3(t.x / U, 0.85 + (lvOf(t) === 0 ? lift0(t.x / U, t.y / U) : 0), t.y / U), 0.35); camera.rotation.set(fp.pitch, fp.yaw, 0, "YXZ"); moving = true; } }
+  if (fp) { const t = S.tokens[fp.id]; if (!t) setFirstPerson(null); else { if (fp.lv !== undefined && fp.lv !== lvOf(t)) camera.position.y += (fp.lv - lvOf(t)) * floorGap(); fp.lv = lvOf(t); /* the floors are drawn from the one you are on */ camera.position.lerp(new THREE.Vector3(t.x / U, 0.85 + liftOn(lvOf(t), t.x / U, t.y / U), t.y / U), 0.35); camera.rotation.set(fp.pitch, fp.yaw, 0, "YXZ"); moving = true; } }
   const own = !S.isGM && !fp && tokens.get(walkingId)?.group.position;
   if (own && (own.x !== followed.x || own.z !== followed.z)) {   // slide the view, keeping the zoom and angle you chose
     followed.copy(own);

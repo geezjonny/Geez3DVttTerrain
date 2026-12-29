@@ -2,6 +2,9 @@
 
 ## 2026-12-29
 
+- **Caves you walk down into** (`js/vtt/caves.js`, Tunnel tool) and walls up to four storeys, also from GeezViewer maps.
+- The shared files moved to `js/core/`, as in Geez3DVtt. A merge from there meets the same moves.
+- Checked: 321 tests, and every page loads without errors. `tools/terrain-check.cjs` passes too; it stalled on a busy PC because its server turned files away, fixed.
 - **This is a fork of Geez3DVtt with hills** (`js/vtt/terrain.js`, the same rule as GeezViewer). Its data lives in `geez3d-terrain/`, so it never touches the live table; characters still come from the same sheets.
 - Build > Hills: hill, valley, raise, lower, flatten, smooth, reset; a whole stroke is one undo. GeezViewer maps bring their hills, and exports keep them.
 - Ground, walls, doors, roofs, props, traps, labels, tokens, ruler, areas, shots and first person follow the ground. Straight down it lies flat, with high ground lighter and low ground darker.

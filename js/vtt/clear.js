@@ -1,5 +1,5 @@
 // What Build Controls > Clear removes, as database changes. Pure: no DOM, no Firebase.
-import { doorSeg } from "./door-segment.js";
+import { doorSeg } from "../core/door-segment.js";
 import { SOURCES } from "../puzzle/objects.js";
 
 export const CLEAR_KINDS = { "": "Everything", walls: "Walls", floors: "Floors", props: "Props", tokens: "Tokens" };
@@ -25,7 +25,7 @@ function items({ map, objects, tokens }) {
   add(10, "floors", "area", "map/floors", map.floors);
   add(6, "", "point", "map/debris", map.debris);
   add(11, "floors", "area", "map/anims", map.anims, (id) => { const [lv, x, y] = id.split("_").map(Number); return { lv, o: { x: x * 40, y: y * 40, w: 40, h: 40 } }; });
-  for (const part of ["heights", "slopes"]) add(12, "floors", "area", `map/${part}`, map[part], (id) => { const [x, y] = id.split(",").map(Number); return { lv: 0, o: { x: x * 40, y: y * 40, w: 40, h: 40 } }; });
+  for (const part of ["heights", "slopes"]) add(12, "floors", "area", `map/${part}`, map[part], (id) => { const [x, y, lv = 0] = id.split(",").map(Number); return { lv, o: { x: x * 40, y: y * 40, w: 40, h: 40 } }; });
   return out;
 }
 

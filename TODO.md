@@ -52,6 +52,9 @@ Gaps checked against this code on 2026-11-26. Tick an item when it works and has
 - [ ] Should every lever pull fire a trap? Today the first fires and the second re-arms.
 - [ ] Should only player tokens reveal hidden traps? Today monsters do too.
 
+## Later
+- [ ] One continuous, scrollable map instead of separate scenes (idea of 2026-12-29).
+
 ## Left out on purpose
 Removed at your request, so not gaps: journal, audio, View menu, Build Tools window (erase, brush, bucket), explore and
 reset-explored, reference, orbit, marks, and the flat 2D map.

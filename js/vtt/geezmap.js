@@ -1,8 +1,8 @@
 import { applyDD2VTT } from "./dd2vtt.js";
 import { newObject, KINDS } from "../puzzle/objects.js";
-import { FLOORS, ROOFS, WALLS } from "./codetex.js";
-import { readHills } from "./terrain.js";
-import { MORE_PROPS } from "./propmodels.js";
+import { FLOORS, ROOFS, WALLS } from "../core/codetex.js";
+import { readHills } from "../core/terrain.js";
+import { MORE_PROPS } from "../core/propmodels.js";
 const CELL=40, finite=n=>typeof n==="number"&&Number.isFinite(n);
 const floors=Object.keys(FLOORS);
 const walls=Object.keys(WALLS);
@@ -20,7 +20,7 @@ export function parseGeezMap(json){
  const levelId=(id,lv)=>lv?`${lv}_${id}`:id;
  const pxPoint=p=>p&&finite(Number(p.x))&&finite(Number(p.y))?{x:Number(p.x)*CELL,y:Number(p.y)*CELL}:null;
  for(const key of keys){const f=json.floors?.[key]||{},lv=Number(key)||0;floorsOut.push(...paintRects(f.paint,"floor",f.elevation,lv));
-  wallsOut.push(...entries(f.walls).map(([,w])=>({x1:Number(w.x1)*CELL,y1:Number(w.y1)*CELL,x2:Number(w.x2)*CELL,y2:Number(w.y2)*CELL,mat:mat("wall",w.mat),lv})).filter(w=>[w.x1,w.y1,w.x2,w.y2].every(Number.isFinite)));
+  wallsOut.push(...entries(f.walls).map(([,w])=>({x1:Number(w.x1)*CELL,y1:Number(w.y1)*CELL,x2:Number(w.x2)*CELL,y2:Number(w.y2)*CELL,mat:mat("wall",w.mat),lv,...(Number(w.h)>0&&Number(w.h)!==3?{h:Math.min(24,Number(w.h))}:{})})).filter(w=>[w.x1,w.y1,w.x2,w.y2].every(Number.isFinite)));
   for(const [dk,d]of entries(f.doors)){const x1=Number(d.x1),y1=Number(d.y1),x2=Number(d.x2),y2=Number(d.y2);if(![x1,y1,x2,y2].every(Number.isFinite)||(x1!==x2&&y1!==y2))continue;const h=y1===y2,len=h?Math.abs(x2-x1):Math.abs(y2-y1),kind=String(d.kind||"wood").toLowerCase();if(!len||!Number.isInteger(len))continue;{const mid=h?(x1+x2)/2:x1,midy=h?y1:(y1+y2)/2,id=idFor("d",dk,lv);const rec={id,x:mid*CELL,y:midy*CELL,dir:h?"h":"v",len,state:kind==="arch"?"open":"closed",kind,doorKind:kind,mat:mat("wall",d.mat),lv,...(kind==="window"?{win:true}:{})};doors.push(rec);objects[id]={...newObject("door",rec.x,rec.y,1,{dir:rec.dir,len,state:rec.state,doorKind:rec.doorKind,mat:rec.mat,...(rec.win?{win:true}:{})}),lv};}}
   for(const [lk,l]of entries(f.lights)){const rec={id:idFor("l",lk,lv),x:Number(l.x)*CELL,y:Number(l.y)*CELL,radius:Number(l.range)*CELL,color:typeof l.color==="string"?(l.color.startsWith("#")?l.color:`#${l.color}`).slice(0,7):"#ffffff",...(finite(Number(l.intensity))?{intensity:Number(l.intensity)}:{}),lv};if(finite(rec.x)&&finite(rec.y)&&finite(rec.radius)){lights.push(rec);}}
   for(const [pk,p]of entries(f.props)){const kind=propKind(p.p);if(!kind){unknownProps++;continue}props.push({kind,x:Number(p.x)*CELL,y:Number(p.y)*CELL,lv,...(finite(p.rot)?{rot:p.rot}:{}),...(finite(p.s)?{s:p.s}:{}),...(p.flip?{flip:true}:{}),...(finite(p.to)?{to:Number(p.to)}:{})})}

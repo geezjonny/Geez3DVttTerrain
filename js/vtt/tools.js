@@ -1,6 +1,6 @@
 // GM map-building tools: the Build toolbar, its swatch windows, and drag/click handling for each tool.
-import { shellLevels } from "./shell.js";
-import { ROOF_STYLES } from "./roofs.js";
+import { shellLevels } from "../core/shell.js";
+import { ROOF_STYLES } from "../core/roofs.js";
 import { readAt } from "../store.js";
 import { put, patch } from "./undo.js";
 import { SOURCES, KINDS, newObject } from "../puzzle/index.js";
@@ -9,20 +9,21 @@ import { el, PROPS, PROP_CATALOG, drawObjects } from "./draw.js";
 import { renderPanel } from "./panel.js";
 import { floatWindow, addBarButton, toolbar, svg } from "./ui.js";
 import { generateDungeon } from "./gen.js";
-import { cutWall, segmentDoors, doorKind, doorHalf } from "./door-segment.js";
+import { cutWall, segmentDoors, doorKind, doorHalf } from "../core/door-segment.js";
 import { doorSeg } from "./reach.js";
 import { roomProps } from "./room.js";
 import { recentTokenRefs, tokenInitials, TOKEN_BASE, tokenFileName, artFor, cellsAround } from "./token-palette.js";
-import { randomHero } from "./blockfolk-data.js";
+import { randomHero } from "../core/blockfolk-data.js";
 import { loadArt } from "./tokenpics.js";
 import { grown, MAX_CELLS } from "./bounds.js";
 import { applyElevation } from "./elevation.js";
 import { paintAnim } from "./anim.js";
-import { SHAPES, changesOf, groundY, shape } from "./terrain.js";
+import { SHAPES, changesOf, groundY, shape } from "../core/terrain.js";
+import { caveSquares, tunnelChanges } from "./caves.js";
 import { toast } from "./dd2vtt.js";
 import { hasParts } from "./vehicles.js";
 import { planClear, CLEAR_KINDS } from "./clear.js";
-import { FLAT_COLOR, FLOORS, ROOFS, WALLS } from "./codetex.js";
+import { FLAT_COLOR, FLOORS, ROOFS, WALLS } from "../core/codetex.js";
 import { put as rawPut } from "../store.js";
 
 const HINT = {
@@ -171,13 +172,13 @@ const ANIM_ARROWS = { n: ["↑", "up"], w: ["←", "left"], still: ["•", "nowh
 const animHTML = () => `<div class="fog-modes"><button type="button" class="swatch" data-anim-mode="apply">Apply</button><button type="button" class="swatch" data-anim-mode="erase">Erase</button></div>
   <span>Flows toward</span><div class="fog-modes" role="group" aria-label="Flows toward">${Object.entries(ANIM_ARROWS).map(([v, [a, l]]) => `<button type="button" class="swatch" data-anim-dir="${v}" title="Flows ${l}" aria-label="Flows ${l}">${a}</button>`).join("")}</div>
   <label>Speed <select data-anim-speed><option value="1">Slow</option><option value="2" selected>Medium</option><option value="3">Fast</option></select></label>`;
-const hills = { mode: "hill", size: 3 };
-const hillsHTML = () => `<div class="fog-modes" role="group" aria-label="Shape">${Object.entries(SHAPES).map(([v, l]) => `<button type="button" class="swatch" data-hill="${v}">${l}</button>`).join("")}</div>
-  <label>Size <select data-hill-size>${[1, 2, 3, 4, 5, 7, 9].map((n) => `<option${n === hills.size ? " selected" : ""}>${n}</option>`).join("")}</select></label><div class="tok-hint">Drag over the ground floor. Hill and Valley are round, the others work square by square.</div>`;
+const hills = { mode: "hill", size: 3 }, TUNNELS = { down: ["Tunnel down", 0.6], level: ["Tunnel level", 0], up: ["Tunnel up", -0.6] };
+const hillsHTML = () => `<div class="fog-modes" role="group" aria-label="Shape">${Object.entries(SHAPES).map(([v, l]) => `<button type="button" class="swatch" data-hill="${v}">${l}</button>`).join("")}${Object.entries(TUNNELS).map(([v, [l]]) => `<button type="button" class="swatch" data-hill="${v}">${l}</button>`).join("")}</div>
+  <label>Size <select data-hill-size>${[1, 2, 3, 4, 5, 7, 9].map((n) => `<option${n === hills.size ? " selected" : ""}>${n}</option>`).join("")}</select></label><div class="tok-hint">Works on the ground, and on the caves of floor -1. Drag a tunnel from where you go in to where it ends: it opens a cave that is there. Tokens walk in and out.</div>`;
 // The stroke shows at once on this screen and is saved, as one undo step, when the button goes up.
 function shapeAt(p) {
   const c = cellOf(p), cell = [(c.x - 20) / 40, (c.y - 20) / 40], { x, y, cols, rows } = mapSize();
-  if (shape(drag.after, cell, hills.mode, hills.size, drag.shaped, drag.flat, (i, j) => i >= x && j >= y && i < x + cols && j < y + rows)) { Object.assign(S.map, drag.after); S.refresh3d?.(); }
+  if (shape(drag.after, cell, hills.mode, hills.size, drag.shaped, drag.flat, (i, j) => i >= x && j >= y && i < x + cols && j < y + rows && (!drag.cave || drag.cave.has(`${i},${j}`)), drag.lv)) { Object.assign(S.map, drag.after); S.refresh3d?.(); }
 }
 let clearKind = "", clearMode = null;   // Clear: what it takes, and "area" / "single" once picked
 const clearHTML = () => `<label>What <select data-clear-kind>${Object.entries(CLEAR_KINDS).map(([v, l]) => `<option value="${v}"${v === clearKind ? " selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -564,9 +565,10 @@ export function toolDown(e, p) {
     rememberLabel(text); renderLabelWindow();
   }
   else if (t === "hills") {
-    if ((S.level ?? S.map.level ?? 0) !== 0) { toast("Hills are on the ground floor"); return true; }
+    const lv = S.level ?? S.map.level ?? 0; if (lv !== 0 && lv !== -1) { toast("Hills are on the ground and in the caves of floor -1"); return true; }
+    if (TUNNELS[hills.mode]) { const c = cellOf(p); drag = { type: "tunnel", lv, a: c, b: c }; capture(e); preview(); return true; }
     const before = { heights: S.map.heights || {}, slopes: S.map.slopes || {} };
-    drag = { type: "hills", before, after: { heights: { ...before.heights }, slopes: { ...before.slopes } }, shaped: new Map(), flat: groundY(S.map, p.x / 40, p.y / 40) }; capture(e); shapeAt(p);
+    drag = { type: "hills", lv, cave: lv ? caveSquares(S.map) : null, before, after: { heights: { ...before.heights }, slopes: { ...before.slopes } }, shaped: new Map(), flat: groundY(S.map, p.x / 40, p.y / 40, lv) }; capture(e); shapeAt(p);
   }
   else if (t === "prop") placeProp(p);
   else if (t === "wall") beginSegment("wall", e, p);
@@ -621,6 +623,11 @@ export function toolUp() {
   }
   if (d.type === "wall") { if (d.a.x !== d.b.x || d.a.y !== d.b.y) placeWall(d.a, d.b, matOf()); return true; }
   if (d.type === "door") { placeDoors(d); return true; }
+  if (d.type === "tunnel") {
+    const at = (c) => [(c.x - 20) / 40, (c.y - 20) / 40], { x, y, cols, rows } = mapSize(), changes = tunnelChanges(S.map, at(d.a), at(d.b), { lv: d.lv, fall: TUNNELS[hills.mode][1], inside: (i, j) => i >= x && j >= y && i < x + cols && j < y + rows, uid });
+    if (changes) patch(changes); else toast("There is nothing to dig here");
+    return true;
+  }
   const r = rectOf(d);
   if (d.type === "cut") {
     if (d.mode === "cut") put(`map/holes/${uid("h")}`, { ...r, lv: S.level ?? 0 });   // whole squares: a click cuts one

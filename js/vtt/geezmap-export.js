@@ -1,10 +1,10 @@
-import { doorKind, doorHalf } from "./door-segment.js";
+import { doorKind, doorHalf } from "../core/door-segment.js";
 import { mapLights } from "./light-types.js";
 // GeezMapper export: the VTT's scene state -> one `.geezmap.json` that is ALSO a Universal VTT (.dd2vtt).
 // Pure (no DOM, no Firebase) so it runs in Node tests. The geezmap half is what geezmap.js `parseGeezMap` reads;
 // the dd2vtt half (resolution / line_of_sight / portals / lights / image) is what any dd2vtt reader or
 // dd2vtt.js `parseDD2VTT` reads. See GeezForge/docs/geezsheets_bridge.md for the geezmap format.
-import * as SURFACES from "./codetex.js";
+import * as SURFACES from "../core/codetex.js";
 const CELL = 40;
 const FLOORS = new Set(Object.keys(SURFACES.FLOORS));
 const WALLS = new Set(Object.keys(SURFACES.WALLS));
@@ -38,7 +38,7 @@ export function floorRecord(state, lv, opts = {}) {
   if (Object.keys(paint).length) rec.paint = paint;
   if (Object.keys(elevation).length) rec.elevation = elevation;
   const walls = {};
-  entries(map.walls).forEach(([id, w], i) => { if (lvOf(w) !== lv) return; const o = { x1: g(w.x1), y1: g(w.y1), x2: g(w.x2), y2: g(w.y2) }; if (WALLS.has(w.mat)) o.mat = w.mat; walls["w" + i] = o; });
+  entries(map.walls).forEach(([id, w], i) => { if (lvOf(w) !== lv) return; const o = { x1: g(w.x1), y1: g(w.y1), x2: g(w.x2), y2: g(w.y2) }; if (WALLS.has(w.mat)) o.mat = w.mat; if (w.h) o.h = w.h; walls["w" + i] = o; });
   if (Object.keys(walls).length) rec.walls = walls;
   const doors = {}, lights = {};
   entries(objects).forEach(([id, o], i) => {

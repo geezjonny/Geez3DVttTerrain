@@ -4,6 +4,7 @@
 import { patch, put, now as dbNow } from "../store.js";
 import { S, mapSize } from "./state.js";
 import { solidSegments } from "./reach.js";
+import { floorWalked } from "./caves.js";
 import { moveCircle, exitAt, leadsTo, onlySpot, freshMove } from "./movement.js";
 
 export const SPEED = 4 * 40, RADIUS = 12;   // px: 4 squares a second, a token 0.6 of a square wide
@@ -54,8 +55,10 @@ export function initWalk({ myToken, onStart, onStop }) {
     const dir = direction();
     let jumped = false;
     if (dir) {
-      const { cols, rows, x, y } = mapSize();
+      const { cols, rows, x, y } = mapSize(), was = { x: me.x, y: me.y };
       moveCircle(me, dir.x * SPEED * dt, dir.y * SPEED * dt, RADIUS, solidSegments(me.lv), (x + cols) * 40, (y + rows) * 40, x * 40, y * 40);
+      const floor = floorWalked(S.map, me.lv, was, me);
+      if (floor !== me.lv) { me.lv = floor; me.exit = exitAt(S.map.props, me, floor); jumped = true; }   // through the mouth of a cave
       const exit = exitAt(S.map.props, me, me.lv);
       if (exit !== me.exit) {
         me.exit = exit;
