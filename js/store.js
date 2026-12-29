@@ -7,9 +7,10 @@ import { stampMoves } from "./vtt/movement.js";
 
 // Config comes from js/firebase-config.js (loaded by index.html before this module) so there is one place to change it.
 const db = getDatabase(await login());   // the whole table waits here until this device is logged in
-// This app's own data; characters are still read from GeezSheets (Gaia). ?root=geez3d-name gives a separate table.
+// This fork's own data, apart from the live table (geez3d), which it can not open; characters are still read from GeezSheets (Gaia).
+// ?root=geez3d-name gives another separate table.
 const asked = new URLSearchParams(location.search).get("root");
-const ROOT = (/^geez3d[\w-]*$/.test(asked || "") ? asked : "geez3d") + "/";
+const ROOT = (/^geez3d-[\w-]+$/.test(asked || "") ? asked : "geez3d-terrain") + "/";
 
 export const watch = (path, cb) => onValue(ref(db, ROOT + path), (s) => cb(s.val()));
 // Read-only look at the main app data (outside /test), e.g. "characters/npcs".

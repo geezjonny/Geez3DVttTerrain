@@ -2,6 +2,7 @@
 // another) driven by the live table state. Every floor is drawn, stacked; only the floor you are on gets lights,
 // shadows and detail, the others are cheap dim shells. Prop kit, roofs, picking, ruler, ping and first person come
 // from the GeezSheets 3D view. 1 unit = 1 grid cell = 5 ft = 40 map px. Map (x, y) -> world (x/40, z/40).
+import { HIGHEST, WALL, corners, groundY, hilly } from "./terrain.js";
 import { mapLights } from "./light-types.js";
 import * as THREE from "three";
 import { MapControls } from "three/addons/controls/MapControls.js";
@@ -265,9 +266,26 @@ function closest(x, z, s) {
 const random = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const dummy = new THREE.Object3D();
 const matrix = (x, y, z, ry, sx, sy, sz) => { dummy.position.set(x, y, z); dummy.rotation.set(0, ry, 0); dummy.scale.set(sx, sy, sz); dummy.updateMatrix(); return dummy.matrix.clone(); };
+// Hills: how high the ground is, in cells. Only the ground floor has them. Straight down the table lies flat, so everything
+// drawn there lands on the right square. shortcut: the brick look stays flat too, give brickart.js the corners to change that
+const terrainOn = () => !brick && !topDown && hilly(S.map), unit = () => WALL_H / WALL;
+const lift0 = (x, z) => (terrainOn() ? groundY(S.map, x, z) * unit() : 0);
+let building = null;   // the floor being built, when it is not the one you are on
+const onHills = () => (building ?? nowLv()) === 0 && terrainOn();
+const lift = (x, z) => (onHills() ? groundY(S.map, x, z) * unit() : 0);
+const cornersAt = (x, y) => corners(S.map, x, y).map((h) => h * unit());
+// The ground on both sides of a line: [lowest, highest]
+function footing([x1, z1, x2, z2]) {
+  if (!onHills()) return [0, 0];
+  const len = Math.hypot(x2 - x1, z2 - z1) || 1, nx = -(z2 - z1) / len * 0.3, nz = (x2 - x1) / len * 0.3, h = [];
+  for (const t of [0.05, 0.5, 0.95]) for (const s of [-1, 1]) h.push(lift(x1 + (x2 - x1) * t + nx * s, z1 + (z2 - z1) * t + nz * s));
+  return [Math.min(...h), Math.max(...h)];
+}
+const steps = (seg) => { const n = onHills() ? Math.max(1, Math.round(Math.hypot(seg[2] - seg[0], seg[3] - seg[1]))) : 1; return n === 1 ? [seg] : Array.from({ length: n }, (_, i) => part(seg, i / n, (i + 1) / n)); };   // on hills a wall goes up and down square by square
+function liftOver({ x, y, w, h }) { let top = 0, some = false; if (onHills()) for (let j = Math.floor(y / U); j < (y + h) / U; j++) for (let i = Math.floor(x / U); i < (x + w) / U; i++) { const m = Math.max(...cornersAt(i, j)); top = some ? Math.max(top, m) : m; some = true; } return top; }   // what a roof has to clear
 const along = (dx, dz) => Math.atan2(-dz, dx); // rotation about Y that points local +x along (dx, dz)
 const part = ([x1, z1, x2, z2], a, b) => [x1 + (x2 - x1) * a, z1 + (z2 - z1) * a, x1 + (x2 - x1) * b, z1 + (z2 - z1) * b];
-const onSeg = ([x1, z1, x2, z2], y, h, thick, shrink = 1) => matrix((x1 + x2) / 2, y, (z1 + z2) / 2, along(x2 - x1, z2 - z1), Math.hypot(x2 - x1, z2 - z1) * shrink, h, thick);
+const onSeg = ([x1, z1, x2, z2], y, h, thick, shrink = 1) => matrix((x1 + x2) / 2, y + footing([x1, z1, x2, z2])[1], (z1 + z2) / 2, along(x2 - x1, z2 - z1), Math.hypot(x2 - x1, z2 - z1) * shrink, h, thick);
 function instances(geo, material, list, { shadows = true, into = world } = {}) {
   if (!list.length) { geo.dispose(); material.dispose(); return null; }
   const mesh = new THREE.InstancedMesh(geo, material, list.length);
@@ -513,11 +531,49 @@ function floorTexture(canvas) {
 }
 function ground(into, material, y = 0) {
   const { cols, rows, x, y: z } = mapSize(), floor = new THREE.Mesh(new THREE.PlaneGeometry(cols, rows).rotateX(-Math.PI / 2), material);
-  floor.position.set(x + cols / 2, y, z + rows / 2); into.add(floor); return floor;
+  floor.position.set(x + cols / 2, y, z + rows / 2); into.add(floor);
+  if (!y && onHills()) { floor.geometry.dispose(); floor.geometry = hillGround(); floor.position.set(0, 0, 0); cliffs(into, material); }
+  return floor;
+}
+// The picture of the floor laid over the hills: a fan of four triangles in every square.
+function hillGround() {
+  const { cols, rows, x: x0, y: y0 } = mapSize(), pos = [], uv = [], index = [];
+  for (let y = y0; y < y0 + rows; y++) for (let x = x0; x < x0 + cols; x++) {
+    const h = cornersAt(x, y), at = pos.length / 3;
+    [[0, 0, h[0]], [0, 1, h[3]], [1, 1, h[2]], [1, 0, h[1]], [0.5, 0.5, (h[0] + h[1] + h[2] + h[3]) / 4]].forEach(([i, j, v]) => { pos.push(x + i, v, y + j); uv.push((x + i - x0) / cols, 1 - (y + j - y0) / rows); });
+    for (let k = 0; k < 4; k++) index.push(at + k, at + (k + 1) % 4, at + 4);
+  }
+  const geo = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)).setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)).setIndex(index);
+  geo.computeVertexNormals(); return geo;
+}
+// Bare earth where a square ends higher than the one beside it, and down to the slab round the edge of the map.
+function cliffs(into, like) {
+  const { cols, rows, x: x0, y: y0 } = mapSize(), pos = [], uv = [], low = lowest() - 0.05, inside = (x, y) => x >= x0 && y >= y0 && x < x0 + cols && y < y0 + rows;
+  for (let y = y0; y < y0 + rows; y++) for (let x = x0; x < x0 + cols; x++) {
+    const h = cornersAt(x, y);
+    for (const [dx, dy, a, b, c, d, p, q] of [[0, -1, 1, 0, 2, 3, [1, 0], [0, 0]], [1, 0, 2, 1, 3, 0, [1, 1], [1, 0]], [0, 1, 3, 2, 0, 1, [0, 1], [1, 1]], [-1, 0, 0, 3, 1, 2, [0, 0], [0, 1]]]) {
+      const o = inside(x + dx, y + dy) ? cornersAt(x + dx, y + dy) : null, [l, r] = o ? [o[c], o[d]] : [low, low];   // the neighbour's height at the same two corners
+      if (h[a] - l < 0.001 && h[b] - r < 0.001) continue;
+      const P = [x + p[0], h[a], y + p[1]], Q2 = [x + q[0], h[b], y + q[1]], A = [P[0], Math.min(l, h[a]), P[2]], B = [Q2[0], Math.min(r, h[b]), Q2[2]];
+      for (const [v, u] of [[P, 0], [A, 0], [B, 1], [P, 0], [B, 1], [Q2, 1]]) { pos.push(...v); uv.push(u, v[1]); }
+    }
+  }
+  if (!pos.length) return;
+  const geo = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)).setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, building == null ? glb.wall("earth")[0][1] : dimmed(new THREE.MeshLambertMaterial({ color: 0x5b4632 }), maskFor(0))); mesh.castShadow = mesh.receiveShadow = building == null; into.add(mesh);
+}
+function lowest() { const { cols, rows, x, y } = mapSize(); let low = 0; for (let j = y; j < y + rows; j++) for (let i = x; i < x + cols; i++) low = Math.min(low, ...cornersAt(i, j)); return low; }
+// Straight down there is no telling high from low, so high ground is lighter and low ground darker.
+function heightShade() {
+  if (!topDown || brick || nowLv() !== 0 || !hilly(S.map)) return;
+  const { cols, rows, x: x0, y: y0 } = mapSize(), c = document.createElement("canvas"); c.width = cols; c.height = rows; const g = c.getContext("2d");
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) { const h = groundY(S.map, x0 + x + 0.5, y0 + y + 0.5); if (h) { g.fillStyle = h > 0 ? `rgba(255,240,205,${Math.min(0.55, h * 0.07 + 0.06)})` : `rgba(0,0,20,${Math.min(0.6, 0.08 - h * 0.08)})`; g.fillRect(x, y, 1, 1); } }
+  const map = new THREE.CanvasTexture(c); map.magFilter = THREE.NearestFilter; map.colorSpace = THREE.SRGBColorSpace;
+  ground(world, fogged(new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false })), 0.03);
 }
 function slab(into) { // the block of earth the whole stack stands on
   const { cols, rows, x, y } = mapSize(), m = new THREE.Mesh(boxGeo(cols + 0.4, 0.9, rows + 0.4), new THREE.MeshLambertMaterial({ color: 0x17121a, flatShading: true }));
-  m.position.set(x + cols / 2, -0.47, y + rows / 2); into.add(m);
+  m.position.set(x + cols / 2, -0.47 + (onHills() ? lowest() : 0), y + rows / 2); into.add(m);
 }
 
 let animated = false; // something on screen moves by itself, so keep drawing
@@ -639,7 +695,7 @@ function buildShips(into, lv, material, built) {
     if (built) buildFloorBlocks(group, lv, floors, false);
     const levels = [...new Set(Object.values(S.map.floors || {}).filter((a) => a.vehicle === id).map(lvOf))];
     shipHull(group, material, x, y, w, h, levels.filter((l) => l > lv).length, levels.length);
-    group.position.y = 0.016; group.userData.pick = { type: "vehicle", id }; group.traverse((o) => { o.raycast = () => {}; }); into.add(group);
+    group.position.y = 0.016 + lift(x + w / 2, y + h / 2); group.userData.pick = { type: "vehicle", id }; group.traverse((o) => { o.raycast = () => {}; }); into.add(group);
   }
 }
 // Vehicles sit on their own layer just above a floor, so the floor under them keeps moving.
@@ -649,7 +705,7 @@ function buildVehicles(into, lv, material) {
     const look = material({ map: vehicleTexture(a, img), alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     // One group per floor, placed at the ship's pivot and turned by its rot, so a ship's floors turn together.
     const pv = pivotOf(S.map.vehicles, id), g = new THREE.Group(), m = new THREE.Mesh(new THREE.PlaneGeometry(a.w / U, a.h / U).rotateX(-Math.PI / 2), look);
-    g.position.set(pv.x / U, 0.016, pv.y / U); g.rotation.y = -turnOf(S.map.vehicles, id) * Math.PI / 180;
+    g.position.set(pv.x / U, 0.016 + lift(pv.x / U, pv.y / U), pv.y / U); g.rotation.y = -turnOf(S.map.vehicles, id) * Math.PI / 180;
     m.position.set((a.x + a.w / 2 - pv.x) / U, 0, (a.y + a.h / 2 - pv.y) / U); m.receiveShadow = true; g.add(m);
     const lead = S.map.vehicles[a.ship || id], levels = [...new Set(decks(S.map.vehicles, id).map((k) => lvOf(S.map.vehicles[k])))];
     if (lead?.hull && typeof lead.hull === "object") {
@@ -676,7 +732,7 @@ function buildFloor(bottom) {
   else if (blocksOn() || glb) buildFloorBlocks(floorRoot, nowLv(), groundFloors(nowLv()), true);
   for (const a of Object.values(S.map.floors || {}).filter((a) => here(a) && Number(a.elev))) {
     const e = a.elev / U, m = new THREE.Mesh(boxGeo(a.w / U, Math.max(0.04, Math.abs(e)), a.h / U), glb ? glb.skin(lit(new THREE.MeshLambertMaterial()), "floor", a.mat) : mat(parseInt((FLOOR_COL[a.mat] || "#5c5346").slice(1), 16)));
-    m.position.set((a.x + a.w / 2) / U, e / 2, (a.y + a.h / 2) / U); m.receiveShadow = true; floorRoot.add(m);
+    m.position.set((a.x + a.w / 2) / U, e / 2 + lift((a.x + a.w / 2) / U, (a.y + a.h / 2) / U), (a.y + a.h / 2) / U); m.receiveShadow = true; floorRoot.add(m);
   }
 }
 function stone(x, z, rnd, matName) {
@@ -701,7 +757,7 @@ function buildFloorBlocks(into, lv, floors, ground) {
     const [x, y] = key.split(",").map(Number);
     if (moves(S.map.anims?.[animKey(lv, x, y)], mat) || vehicleAt(S.map, { x: (x + 0.5) * U, y: (y + 0.5) * U }, lv, vehicleSolid)) cells.delete(key);
   }
-  if (glb) for (const mesh of glb.floors(cells)) into.add(mesh);
+  if (glb) for (const mesh of glb.floors(cells, onHills() && ground ? cornersAt : null)) into.add(mesh);
   if (!blocksOn()) return;
   const moss = new THREE.Color(0x2c3a1c);
   const list = layFloor(cells).map((b) => {
@@ -750,7 +806,7 @@ function buildWalls(H) {
     if (len < 0.01) continue;
     if (glb) { // the GLB wall is 1 long and 1.5 high
       const n = Math.max(1, Math.round(len));
-      for (let i = 0; i < n; i++) piece(glb.wall(m || BARE_WALL), matrix(x1 + dx * (i + 0.5) / n, 0, z1 + dz * (i + 0.5) / n, ry, len / n, H / 1.5, 1));
+      for (let i = 0; i < n; i++) { const [lo, hi] = footing(part([x1, z1, x2, z2], i / n, (i + 1) / n)); piece(glb.wall(m || BARE_WALL), matrix(x1 + dx * (i + 0.5) / n, lo, z1 + dz * (i + 0.5) / n, ry, len / n, (hi - lo + H) / 1.5, 1)); }
       continue;
     }
     if (m === "wood") { wallPlanks([x1, z1, x2, z2], H, rnd, boards); continue; }
@@ -786,8 +842,9 @@ function buildWalls(H) {
     const c = stone(x, z, rnd), spin = rnd() * 6; posts.push({ m: matrix(x, h / 2, z, spin, r, h, r), c }); spires.push({ m: matrix(x, h + 0.13 * r, z, spin, r, r, r), c: c.clone().multiplyScalar(0.75) }); };
   if (!glb) for (const { x, z, dirs } of joints.values()) if (dirs.length !== 2 || dirs[0][0] * dirs[1][0] + dirs[0][1] * dirs[1][1] > -0.9) post(x, z, 1, H + 0.16);
   const frameModel = glb?.frame;
+  if (onHills()) for (const d of data.doors) { const [x1, z1, x2, z2] = d.seg, [lo, hi] = footing(d.seg); if (hi - lo > 0.01 && d.kind !== "secret") piece(glb.wall("earth"), matrix((x1 + x2) / 2, lo, (z1 + z2) / 2, along(x2 - x1, z2 - z1), Math.hypot(x2 - x1, z2 - z1), (hi - lo) / 1.5, 1)); }   // a doorstep down to the lower side
   if (brick) brick.walls(world, data.walls, data.doors, H, mapSize(), BARE_WALL);
-  else if (glb) for (const { seg: [x1, z1, x2, z2], kind, window } of data.doors) if (kind !== "secret" && !window) piece(frameModel, matrix((x1 + x2) / 2, 0, (z1 + z2) / 2, along(x2 - x1, z2 - z1), Math.hypot(x2 - x1, z2 - z1), H / 1.5, 1));
+  else if (glb) for (const { seg: [x1, z1, x2, z2], kind, window } of data.doors) if (kind !== "secret" && !window) piece(frameModel, matrix((x1 + x2) / 2, footing([x1, z1, x2, z2])[1], (z1 + z2) / 2, along(x2 - x1, z2 - z1), Math.hypot(x2 - x1, z2 - z1), H / 1.5, 1));
   if (!glb) for (const d of data.doors) if (d.kind !== "secret") { post(d.seg[0], d.seg[1], 0.85, H + 0.2); post(d.seg[2], d.seg[3], 0.85, H + 0.2); }
   for (const d of data.doors.filter((d) => !glb && d.kind === "arch")) { // an open archway: lintel and two stepped shoulders
     const [x1, z1, x2, z2] = d.seg, len = Math.hypot(x2 - x1, z2 - z1), c = stone((x1 + x2) / 2, (z1 + z2) / 2, rnd, d.o.mat);
@@ -819,11 +876,11 @@ const doorOpen = (id) => isOpenDoor(S.objects[id]);
 const lifts = (d) => d.kind === "portcullis";
 const seeThrough = (d) => d.kind === "portcullis" || d.kind === "bars";
 function doorMatrix(d, H, side = 0) { // side: the second leaf of a double door, hinged at the far end
-  const [x1, z1, x2, z2] = d.draw, dx = x2 - x1, dz = z2 - z1, s = swings.get(d.id) || 0, len = Math.hypot(dx, dz);
-  if (lifts(d)) return matrix(x1, s * H * 0.85, z1, along(dx, dz), len, H * 0.95, 0.07);
-  if (d.kind === "curtain") return matrix(x1, 0, z1, along(dx, dz), len * (1 - s * 0.8), H * 0.95, 0.12); // drawn aside
-  if (d.kind !== "double") return matrix(x1, 0, z1, along(dx, dz) + s * 1.75, len, H * 0.95, 0.12);
-  return side ? matrix(x2, 0, z2, along(-dx, -dz) - s * 1.75, len / 2, H * 0.95, 0.12) : matrix(x1, 0, z1, along(dx, dz) + s * 1.75, len / 2, H * 0.95, 0.12);
+  const [x1, z1, x2, z2] = d.draw, dx = x2 - x1, dz = z2 - z1, s = swings.get(d.id) || 0, len = Math.hypot(dx, dz), foot = footing(d.draw)[1];
+  if (lifts(d)) return matrix(x1, foot + s * H * 0.85, z1, along(dx, dz), len, H * 0.95, 0.07);
+  if (d.kind === "curtain") return matrix(x1, foot, z1, along(dx, dz), len * (1 - s * 0.8), H * 0.95, 0.12); // drawn aside
+  if (d.kind !== "double") return matrix(x1, foot, z1, along(dx, dz) + s * 1.75, len, H * 0.95, 0.12);
+  return side ? matrix(x2, foot, z2, along(-dx, -dz) - s * 1.75, len / 2, H * 0.95, 0.12) : matrix(x1, foot, z1, along(dx, dz) + s * 1.75, len / 2, H * 0.95, 0.12);
 }
 // What a door leaf is made of.
 function doorStyle(d) {
@@ -945,10 +1002,10 @@ function blast(piece, kind) {
 }
 function trap(id, o) {
   const g = new THREE.Group(), piece = new THREE.Group(); g.userData.pick = { type: "object", id };
-  piece.position.set(o.x / U, 0, o.y / U); piece.rotation.y = o.kind === "tripwire" ? (o.dir === "v" ? -Math.PI / 2 : 0) : -(o.rot || 0) * Math.PI / 180; g.add(piece);
+  piece.position.set(o.x / U, lift(o.x / U, o.y / U), o.y / U); piece.rotation.y = o.kind === "tripwire" ? (o.dir === "v" ? -Math.PI / 2 : 0) : -(o.rot || 0) * Math.PI / 180; g.add(piece);
   if (MUZZLE[o.kind]) { piece.updateMatrixWorld(true); if (lastShot.get(id) === "armed" && o.state === "fired") blast(piece, o.kind); lastShot.set(id, o.state); }
   for (const [geo, m] of kit(modelName(o))) { const mesh = new THREE.Mesh(geo, o.hidden ? ghost3() : m); mesh.castShadow = mesh.receiveShadow = m === solidMat && !o.hidden; piece.add(mesh); }
-  if (S.isGM) { const name = sprite(`${o.label || o.kind}: ${o.state}${o.hidden ? " (hidden)" : ""}`, { size: 0.24 }); name.position.set(o.x / U, 1.35, o.y / U); g.add(name); }
+  if (S.isGM) { const name = sprite(`${o.label || o.kind}: ${o.state}${o.hidden ? " (hidden)" : ""}`, { size: 0.24 }); name.position.set(o.x / U, 1.35 + lift(o.x / U, o.y / U), o.y / U); g.add(name); }
   world.add(g);
 }
 
@@ -997,6 +1054,9 @@ function maskFor(lv) {
   return tex;
 }
 function buildOtherFloor(lv, bottom) {
+  building = lv; try { otherFloor(lv, bottom); } finally { building = null; root = world; }
+}
+function otherFloor(lv, bottom) {
   const above = lv > nowLv(), mask = maskFor(lv), shell = new THREE.Group(), H = WALL_H;
   // floors sit a little further apart than a wall is tall: walls reach across that seam, down from a floor above, up from one below
   const seam = floorGap() - H, wall = (seg) => onSeg(seg, H / 2 + (above ? -seam : seam) / 2, floorGap() - 0.005, THICK);
@@ -1010,7 +1070,7 @@ function buildOtherFloor(lv, bottom) {
   if (!above) buildShips(shell, lv, (look) => dimmed(new THREE.MeshLambertMaterial(look), mask), false);
   const p = plan(lv), rnd = random(lv * 13 + 5), flat = { shadows: false, into: shell };
   for (const solid of [false, true]) {
-    const walls = p.walls.filter((w) => roofed(w.seg) === solid), doors = p.doors.filter((d) => roofed(d.seg) === solid), blocks = [];
+    const walls = p.walls.filter((w) => roofed(w.seg) === solid).flatMap((w) => steps(w.seg).map((seg) => ({ ...w, seg }))), doors = p.doors.filter((d) => roofed(d.seg) === solid), blocks = [];
     if (glb) for (const name of new Set(walls.map((w) => w.mat || BARE_WALL))) instances(boxGeo(1, 1, 1), glb.skin(faded(new THREE.MeshLambertMaterial(), solid), "wall", name), walls.filter((w) => (w.mat || BARE_WALL) === name).map((w) => ({ m: wall(w.seg) })), flat);
     else for (const w of walls) blocks.push({ m: wall(w.seg), c: new THREE.Color(WALL_COL[w.mat] ?? 0x6d6a76).multiplyScalar(0.85 + rnd() * 0.3) });
     for (const d of doors) blocks.push({ m: onSeg(d.seg, above ? -seam / 2 : H + seam / 2 - 0.005, seam, THICK), c: new THREE.Color(0x6d6a76) }); // the seam over or under a doorway
@@ -1020,7 +1080,7 @@ function buildOtherFloor(lv, bottom) {
   }
   if (above) return;
   root = shell;
-  if (occupied().includes(lv)) for (const [id, prp] of Object.entries(S.map.props || {})) if (lvOf(prp) === lv && canExist(prp)) buildProp({ ...prp, id }, id);
+  if (occupied().includes(lv)) for (const [id, prp] of Object.entries(S.map.props || {})) if (lvOf(prp) === lv && canExist(prp)) buildProp({ ...prp, id, elevation: lift(prp.x / U, prp.y / U) }, id);
   root = world;
   const dims = new Map(); // one dim copy of each material, so identical props can still draw together
   shell.traverse((o) => {
@@ -1041,7 +1101,7 @@ function buildRubble() {
       if (fresh) quakeUntil = performance.now() + QUAKE_MS * (d.fell ? 4 : 1.5);
     }
     const made = buildDebris(d, { bricks: !!brick, gap: floorGap(), material: (color) => lit(new THREE.MeshLambertMaterial({ flatShading: true, ...(color && { color }) })) });
-    made.group.position.y = (lvOf(d) - nowLv()) * floorGap(); world.add(made.group);
+    made.group.position.y = (lvOf(d) - nowLv()) * floorGap() + (lvOf(d) === 0 ? lift0(d.x / U, d.y / U) : 0); world.add(made.group);
     const step = () => { if (!made.group.parent?.parent || !made.pose((performance.now() - blasts.get(id)) / 1000)) anims.delete(step); renderer.shadowMap.needsUpdate = true; dirty = true; };
     if (made.pose((performance.now() - blasts.get(id)) / 1000)) anims.add(step);
   }
@@ -1056,7 +1116,7 @@ function signature() {
   const pictures = levels().map((l) => { const p = pictureOf(l); return p && [l, p.url.length, p.url.slice(-32), !!cachedImage(p.url)]; });
   const images = Object.values(S.map.images || {}).map((a) => [a, !!(a?.url && cachedImage(a.url))]);
   const vehicles = Object.values(S.map.vehicles || {}).map((a) => [a, !!vehicleImage(a)]);
-  return JSON.stringify([!!fp, occupied(), cols, rows, x, y, lv, level, WALL_H, S.map.floors, S.map.walls, props, S.map.roofs, S.map.shells, S.map.labels, S.map.holes, S.map.anims, S.map.blank, !!S.map.showBuildings, S.map.debris, images, vehicles, pictures, objects]);
+  return JSON.stringify([!!fp, occupied(), cols, rows, x, y, lv, level, WALL_H, S.map.floors, S.map.walls, props, S.map.roofs, S.map.shells, S.map.labels, S.map.holes, S.map.anims, hilly(S.map) && [S.map.heights, S.map.slopes, topDown], S.map.blank, !!S.map.showBuildings, S.map.debris, images, vehicles, pictures, objects]);
 }
 function buildStatic() {
   const { cols, rows, x: x0, y: y0 } = mapSize(), sig = signature();
@@ -1074,16 +1134,17 @@ function buildStatic() {
   for (const lv of all) if (lv !== nowLv()) buildOtherFloor(lv, lv === all[0]);
   buildWalls(H); buildDoors(H);
   buildRubble();
-  const elevation = (x, y) => Object.values(S.map.floors || {}).find((a) => here(a) && x >= a.x && x <= a.x + a.w && y >= a.y && y <= a.y + a.h)?.elev / U || 0;
+  const raised = (x, y) => Object.values(S.map.floors || {}).find((a) => here(a) && x >= a.x && x <= a.x + a.w && y >= a.y && y <= a.y + a.h)?.elev / U || 0, elevation = (x, y) => raised(x, y) + lift(x / U, y / U);
+  heightShade();
   buildFixtures(elevation);
   for (const [id, p] of Object.entries(S.map.props || {})) if (here(p) && canExist(p)) buildProp({ ...p, id, elevation: elevation(p.x, p.y) }, id);
-  for (const [id, p] of Object.entries(S.map.props || {})) if (!here(p) && canExist(p) && ["stairs", "ladder"].includes(p.kind) && Number(p.to) === nowLv() && p.to !== "") buildProp({ ...p, id, lv: nowLv(), to: lvOf(p) }, id);
+  for (const [id, p] of Object.entries(S.map.props || {})) if (!here(p) && canExist(p) && ["stairs", "ladder"].includes(p.kind) && Number(p.to) === nowLv() && p.to !== "") buildProp({ ...p, id, lv: nowLv(), to: lvOf(p), elevation: lift(p.x / U, p.y / U) }, id);
   buildPropFx(Object.values(S.map.props || {}).filter((p) => here(p) && canExist(p) && Object.values(p.fx || {}).some(Boolean)).map((p) => ({ ...p, elevation: elevation(p.x, p.y) })));
   roofs = [];
   const town = !!S.map.showBuildings; U3.uTown.value = town ? 0.42 : 0;
   for (const a of Object.values(S.map.roofs || {})) {
     if ((!here(a) && !town) || a.open) continue;
-    const m = roofMesh(a); m.position.y += (lvOf(a) - nowLv()) * floorGap();
+    const m = roofMesh(a); m.position.y += (lvOf(a) - nowLv()) * floorGap() + (lvOf(a) === nowLv() ? liftOver(a) : 0);
     if (S.isGM && !town) m.material = lit(new THREE.MeshLambertMaterial({ color: m.material.color, transparent: true, opacity: 0.3, depthWrite: false, flatShading: true }));
     else m.castShadow = true;
     if (fp) m.material = lit(new THREE.MeshLambertMaterial({ color: m.material.color, side: THREE.DoubleSide, flatShading: true }));   // seen from inside
@@ -1129,27 +1190,28 @@ function buildStatic() {
       }
       cached = { sig, group }; shellCache.set(id, cached);
     }
-    cached.group.position.y = (lv0 - nowLv()) * floorGap(); world.add(cached.group);
+    cached.group.position.y = (lv0 - nowLv()) * floorGap() + (lv0 === nowLv() ? liftOver(a) : 0); world.add(cached.group);
   }
   for (const [id, cached] of shellCache) if (!shells.has(id)) { disposeTree(cached.group); shellCache.delete(id); }
   for (const [id, o] of Object.entries(S.objects)) if (here(o) && canExist(o) && o.kind !== "door") trap(id, o);
-  for (const a of Object.values(S.map.labels || {})) if (here(a) && seenByRules(a)) { const s = sprite(a.text || "", { color: a.color && a.color !== "#3d2632" ? a.color : "#e6ebf1", size: 0.45 * (a.size || 1) }); s.position.set(a.x / U, H + 0.3, a.y / U); world.add(s); }
+  for (const a of Object.values(S.map.labels || {})) if (here(a) && seenByRules(a)) { const s = sprite(a.text || "", { color: a.color && a.color !== "#3d2632" ? a.color : "#e6ebf1", size: 0.45 * (a.size || 1) }); s.position.set(a.x / U, H + 0.3 + lift(a.x / U, a.y / U), a.y / U); world.add(s); }
   // invisible boxes that make walls, doors and traps easy to click
   const hits = []; hitIds = [];
   const hit = (type, id, m) => { hits.push({ m }); hitIds.push({ type, id }); };
   if (S.isGM) {
-    instances(boxGeo(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0x9a90b0, transparent: true, opacity: 0.18, depthWrite: false }), data.gone.map((w) => ({ m: onSeg(w.seg, H / 2, H, THICK) })), { shadows: false });
-    for (const w of data.gone) hit("wall", w.id, onSeg(w.seg, H / 2, H, 0.3));
+    instances(boxGeo(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0x9a90b0, transparent: true, opacity: 0.18, depthWrite: false }), data.gone.flatMap((w) => steps(w.seg)).map((seg) => ({ m: onSeg(seg, H / 2, H, THICK) })), { shadows: false });
+    for (const w of data.gone) for (const seg of steps(w.seg)) hit("wall", w.id, onSeg(seg, H / 2, H, 0.3));
   }
-  for (const w of data.walls) hit(w.door ? "object" : "wall", w.door || w.id, onSeg(w.seg, H / 2, H, 0.3));
+  for (const w of data.walls) for (const seg of steps(w.seg)) hit(w.door ? "object" : "wall", w.door || w.id, onSeg(seg, H / 2, H, 0.3));
   for (const d of data.doors) if (canExist(d.o) && d.kind !== "secret") hit("object", d.id, onSeg(d.seg, H / 2 + 0.05, H + 0.1, 0.5, 0.98));
   for (const [id, o] of Object.entries(S.objects)) if (here(o) && canExist(o) && o.kind !== "door") {   // small pieces get a roomier click box
     const n = o.kind === "tripwire" ? o.len || 3 : 1, v = o.dir === "v", wide = o.kind === "switch" || o.kind === "button" || o.kind === "tripwire" ? 0.5 : 0.85, tall = o.kind === "plate" || o.kind === "tripwire" ? 0.3 : 0.75;
-    hit("object", id, matrix(o.x / U + (v ? 0 : (n - 1) / 2), tall / 2, o.y / U + (v ? (n - 1) / 2 : 0), 0, n > 1 && !v ? n : wide, tall, n > 1 && v ? n : wide));
+    hit("object", id, matrix(o.x / U + (v ? 0 : (n - 1) / 2), tall / 2 + lift(o.x / U, o.y / U), o.y / U + (v ? (n - 1) / 2 : 0), 0, n > 1 && !v ? n : wide, tall, n > 1 && v ? n : wide));
   }
   hitMesh = instances(boxGeo(1, 1, 1), new THREE.MeshBasicMaterial(), hits, { shadows: false });
   if (hitMesh) hitMesh.visible = false;
-  const pts = []; for (let c = x0; c <= x0 + cols; c++) pts.push(c, 0, y0, c, 0, y0 + rows); for (let r = y0; r <= y0 + rows; r++) pts.push(x0, 0, r, x0 + cols, 0, r);
+  const pts = []; if (onHills()) for (let y = y0; y < y0 + rows; y++) for (let x = x0; x < x0 + cols; x++) { const [a, b, c, d] = cornersAt(x, y); pts.push(x, a, y, x + 1, b, y, x, a, y, x, d, y + 1, x + 1, b, y, x + 1, c, y + 1, x, d, y + 1, x + 1, c, y + 1); }
+  else { for (let c = x0; c <= x0 + cols; c++) pts.push(c, 0, y0, c, 0, y0 + rows); for (let r = y0; r <= y0 + rows; r++) pts.push(x0, 0, r, x0 + cols, 0, r); }
   gridLines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(pts, 3)), new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: S.map.blank ? 0.6 : 0.28 }));
   gridLines.position.y = 0.032; gridLines.visible = gridOn; world.add(gridLines);
   const size = Math.hypot(cols, rows) / 2, cx = x0 + cols / 2, cz = y0 + rows / 2;
@@ -1403,6 +1465,7 @@ function placeToken(e) {
   for (const s of e.tags) { s.position.y = topDown ? 0.12 : 0.28; s.center.set(0.5, -(top + s.userData.lift) / s.scale.y); }
 }
 let walkingId = null;
+const tokenY = (e, t) => e.base + (lvOf(t) === 0 ? lift0(e.group.position.x, e.group.position.z) : 0);   // standing on the hill
 const followed = new THREE.Vector3(NaN, 0, 0); // where the walker was when the view last centred on it
 function syncTokens() {
   const seen = new Set();
@@ -1417,7 +1480,7 @@ function syncTokens() {
     if (!e || e.sig !== sig) { const old = e?.group.position.clone(); if (e) { tokenRoot.remove(e.group); disposeTree(e.group); } e = buildToken(id, t, i); e.sig = sig; if (old) e.group.position.copy(old); dirty = true; }
     const base = (lvOf(t) - nowLv()) * floorGap();
     if (e.base !== base) { e.base = base; e.group.position.set(t.x / U, base, t.y / U); dirty = true; }
-    e.group.position.y = base;
+    e.group.position.y = tokenY(e, t);
     flinch(id, t);
   });
   for (const [id, e] of tokens) if (!seen.has(id)) { tokenRoot.remove(e.group); disposeTree(e.group); tokens.delete(id); health.delete(id); dirty = true; }
@@ -1472,13 +1535,13 @@ export function playAct(id, { act, fx, say } = {}) {
 // A trap's shot: a ball flies (or rolls) from the trap to where it lands, then bursts.
 export function playShot({ kind, x, y, to, lv }) {
   if (!isOpen() || lv !== nowLv()) return;
-  const arc = kind === "catapult" ? 2.2 : 0, h = kind === "stone" ? 0.35 : 0.6, from = { x: x / U, z: y / U }, end = { x: to.x / U, z: to.y / U };
+  const arc = kind === "catapult" ? 2.2 : 0, h = kind === "stone" ? 0.35 : 0.6, from = { x: x / U, z: y / U, y: lift(x / U, y / U) }, end = { x: to.x / U, z: to.y / U, y: lift(to.x / U, to.y / U) };
   const color = { fire_cannon: "#2a2a2e", ballista: "#c9a46a", stone: "#8a8a86" }[kind] || "#7a6a55";
   showFx((g) => { g.fillStyle = color; g.beginPath(); g.arc(64, 64, 40, 0, 7); g.fill(); }, 700, (k, s, material) => {
-    s.position.set(from.x + (end.x - from.x) * k, h + arc * Math.sin(Math.PI * k), from.z + (end.z - from.z) * k); s.scale.setScalar(kind === "stone" ? 1 : 0.45); material.opacity = 1; dirty = true;
+    s.position.set(from.x + (end.x - from.x) * k, h + from.y + (end.y - from.y) * k + arc * Math.sin(Math.PI * k), from.z + (end.z - from.z) * k); s.scale.setScalar(kind === "stone" ? 1 : 0.45); material.opacity = 1; dirty = true;
   });
   setTimeout(() => {
-    showFx((g) => glowSpot(g, 64, 64, 62, "rgba(255,225,150,0.95)", "rgba(255,110,30,0.5)"), 500, (k, s, material) => { s.position.set(end.x, 0.6, end.z); s.scale.setScalar(1 + k * (kind === "ballista" ? 0.8 : 2.6)); material.opacity = 1 - k; dirty = true; });
+    showFx((g) => glowSpot(g, 64, 64, 62, "rgba(255,225,150,0.95)", "rgba(255,110,30,0.5)"), 500, (k, s, material) => { s.position.set(end.x, 0.6 + end.y, end.z); s.scale.setScalar(1 + k * (kind === "ballista" ? 0.8 : 2.6)); material.opacity = 1 - k; dirty = true; });
     quakeUntil = performance.now() + QUAKE_MS; dirty = true;
   }, 700);
 }
@@ -1586,7 +1649,15 @@ export function spotAt(clientX, clientY) {
 }
 export function pickToken(clientX, clientY) { aim(clientX, clientY); return firstPick([tokenRoot])?.pick.id ?? null; }
 export function dragToken(id, p) { const e = tokens.get(id); if (e) { e.drag = p; dirty = true; setTimeout(() => { if (e.drag === p) e.drag = null; }, 4000); } }
-export function groundAt(clientX, clientY) { aim(clientX, clientY); const hit = ray.ray.intersectPlane(floorPlane, new THREE.Vector3()); return hit ? { x: hit.x * U, y: hit.z * U } : null; }
+// Follows the pointer's line down to where it goes into the hill.
+function hillAt() {
+  const { origin: o, direction: d } = ray.ray; if (d.y >= -1e-3) return null;
+  const top = HIGHEST * unit(), under = (t) => o.y + d.y * t - lift(o.x + d.x * t, o.z + d.z * t);
+  let a = Math.max(0, (o.y - top) / -d.y); const end = (o.y + top) / -d.y;
+  for (let t = a; t <= end + 0.1; t += 0.1) { if (under(t) > 0) { a = t; continue; } let b = t; for (let i = 0; i < 12; i++) { const m = (a + b) / 2; if (under(m) > 0) a = m; else b = m; } return { x: (o.x + d.x * b) * U, y: (o.z + d.z * b) * U }; }
+  return null;
+}
+export function groundAt(clientX, clientY) { aim(clientX, clientY); if (onHills()) return hillAt(); const hit = ray.ray.intersectPlane(floorPlane, new THREE.Vector3()); return hit ? { x: hit.x * U, y: hit.z * U } : null; }
 let selRing = null;
 export function peekAt(clientX, clientY) { aim(clientX, clientY); return (firstPick([tokenRoot]) || firstPick([world]))?.pick ?? null; } // what is there, without ringing it
 export function pickAt(clientX, clientY) {
@@ -1596,7 +1667,7 @@ export function pickAt(clientX, clientY) {
   if (!found) return null;
   const c = !found.object ? found.point : found.pick.type === "token" ? found.object.position : new THREE.Box3().setFromObject(found.object.children[0] || found.object).getCenter(new THREE.Vector3());
   selRing = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.55, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: BRASS, depthTest: false, side: THREE.DoubleSide }));
-  selRing.position.set(c.x, 0.07, c.z); selRing.renderOrder = 10; fxRoot.add(selRing); dirty = true;
+  selRing.position.set(c.x, 0.07 + lift(c.x, c.z), c.z); selRing.renderOrder = 10; fxRoot.add(selRing); dirty = true;
   return found.pick;
 }
 export function dragPiece(type, id, to, from) {   // show a prop under the pointer while it is dragged
@@ -1612,13 +1683,15 @@ export function dragPiece(type, id, to, from) {   // show a prop under the point
   dirty = true;
 }
 export function clearSelection() { if (selRing) { fxRoot.remove(selRing); selRing = null; dirty = true; } }
-export function screenAt(mx, my) { const r = renderer.domElement.getBoundingClientRect(), v = new THREE.Vector3(mx / U, 0.1, my / U).project(camera); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; }
+export function screenAt(mx, my) { const r = renderer.domElement.getBoundingClientRect(), v = new THREE.Vector3(mx / U, 0.1 + lift(mx / U, my / U), my / U).project(camera); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; }
 let ghost = null;
+// A line from one place to another, just above the ground.
+function overGround(x1, z1, x2, z2) { const n = onHills() ? Math.max(1, Math.ceil(Math.hypot(x2 - x1, z2 - z1) * 2)) : 1; return Array.from({ length: n + 1 }, (_, i) => { const x = x1 + (x2 - x1) * i / n, z = z1 + (z2 - z1) * i / n; return new THREE.Vector3(x, 0.08 + lift(x, z), z); }); }
 // What a build tool is about to draw, as outlines on the floor: segments [x1, y1, x2, y2] in map pixels.
 export function preview(segs) {
   if (ghost) { fxRoot.remove(ghost); disposeTree(ghost); ghost = null; dirty = true; }
   if (!segs.length) return;
-  const points = segs.flatMap(([x1, y1, x2, y2]) => [new THREE.Vector3(x1 / U, 0.08, y1 / U), new THREE.Vector3(x2 / U, 0.08, y2 / U)]);
+  const points = segs.flatMap(([x1, y1, x2, y2]) => { const line = overGround(x1 / U, y1 / U, x2 / U, y2 / U); return line.slice(1).flatMap((p, i) => [line[i], p]); });
   ghost = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color: 0xffd56a, depthTest: false }));
   ghost.renderOrder = 10; fxRoot.add(ghost); dirty = true;
 }
@@ -1627,8 +1700,8 @@ export function ruler(a, b) {
   if (rulerObj) { fxRoot.remove(rulerObj); disposeTree(rulerObj); rulerObj = null; }
   if (a && b) {
     rulerObj = new THREE.Group();
-    const A = new THREE.Vector3(a.x / U, 0.08, a.y / U), B = new THREE.Vector3(b.x / U, 0.08, b.y / U);
-    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([A, B]), new THREE.LineBasicMaterial({ color: 0xffd56a, depthTest: false })); line.renderOrder = 10; rulerObj.add(line);
+    const way = overGround(a.x / U, a.y / U, b.x / U, b.y / U), A = way[0], B = way.at(-1);
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(way), new THREE.LineBasicMaterial({ color: 0xffd56a, depthTest: false })); line.renderOrder = 10; rulerObj.add(line);
     for (const p of [A, B]) { const d = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd56a, depthTest: false })); d.position.copy(p); d.renderOrder = 10; rulerObj.add(d); }
     fxRoot.add(rulerObj);
   }
@@ -1637,13 +1710,14 @@ export function ruler(a, b) {
 export function area(pts) { // a filled outline on the floor, in map pixels; returns its own remover
   const g = new THREE.Group(), v = pts.map(([x, y]) => new THREE.Vector2(x / U, y / U)); g.position.y = 0.08;
   const fill = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(v)).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffd56a, transparent: true, opacity: 0.28, depthTest: false, side: THREE.DoubleSide }));
-  const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(v.map((p) => new THREE.Vector3(p.x, 0, p.y))), new THREE.LineBasicMaterial({ color: 0xffd56a, depthTest: false }));
+  const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(v.map((p) => new THREE.Vector3(p.x, lift(p.x, p.y), p.y))), new THREE.LineBasicMaterial({ color: 0xffd56a, depthTest: false }));
+  const flatAt = fill.geometry.attributes.position; for (let i = 0; i < flatAt.count; i++) flatAt.setY(i, lift(flatAt.getX(i), flatAt.getZ(i)));
   fill.renderOrder = edge.renderOrder = 10; g.add(fill, edge); fxRoot.add(g); dirty = true;
   return () => { fxRoot.remove(g); disposeTree(g); dirty = true; };
 }
 export function ping(p) {
   if (!isOpen()) return;
-  const g = new THREE.Group(); g.position.set(p.x / U, 0.06, p.y / U);
+  const g = new THREE.Group(); g.position.set(p.x / U, 0.06 + lift(p.x / U, p.y / U), p.y / U);
   const ringMat = new THREE.MeshBasicMaterial({ color: 0xffd56a, transparent: true, depthTest: false, side: THREE.DoubleSide }), ring = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 40).rotateX(-Math.PI / 2), ringMat); ring.renderOrder = 10;
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.2, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthTest: false })); beam.position.y = 1.1; beam.renderOrder = 10;
   g.add(ring, beam); fxRoot.add(g);
@@ -1662,7 +1736,7 @@ export function setTopDown(on) {
   if (on && fp) setFirstPerson(null);
   const dist = camera.position.distanceTo(controls.target);
   if (on) tilted = camera.position.clone().sub(controls.target);
-  topDown = on; clearSelection(); lockView();
+  topDown = on; pending = true; clearSelection(); lockView();
   const offset = on ? new THREE.Vector3(0, dist, dist * 1e-4) : tilted ? tilted.setLength(dist) : new THREE.Vector3(0, Math.cos(0.75) * dist, Math.sin(0.75) * dist);
   camera.position.copy(controls.target).add(offset); controls.update(); dirty = true;
   document.body.classList.toggle("topdown", on);
@@ -1754,14 +1828,14 @@ function loop(now) {
     if (far > 0.002) {
       const k = id === walkingId || e.drag || far > 4 ? 1 : Math.min(1, dt * 12); // others glide between network updates
       if (e.mini && far <= 4) motion.set(id, { ...motion.get(id), heading: Math.atan2(tx - pos.x, tz - pos.z), until: now + 350 }); // not for a jump across the map
-      pos.x += (tx - pos.x) * k; pos.z += (tz - pos.z) * k; pos.y = e.base + (!e.mini && far > 0.01 && k < 1 ? Math.abs(Math.sin(now / 70)) * 0.04 : 0); moving = true;
-    } else if (pos.y !== e.base) { pos.y = e.base; moving = true; }
+      pos.x += (tx - pos.x) * k; pos.z += (tz - pos.z) * k; pos.y = tokenY(e, t) + (!e.mini && far > 0.01 && k < 1 ? Math.abs(Math.sin(now / 70)) * 0.04 : 0); moving = true;
+    } else if (pos.y !== tokenY(e, t)) { pos.y = tokenY(e, t); moving = true; }
     e.group.visible = !(fp?.id === id);
     if (e.mini && moveMini(id, e, t, now)) moving = true;
     if (e.aura && Q.flicker && !calm.matches) { e.aura.rotation.y = now / 900; e.aura.children.forEach((w, i) => { if (i > 2) w.scale.y = 0.8 + 0.35 * Math.sin(now / 170 + i * 2); }); hovering = true; }
     if (e.hover) { const floats = Q.flicker && !calm.matches && !e.frozen && e.posed !== "sit" && e.posed !== "sleep"; e.hover(floats ? now / 1000 : 0); hovering ||= floats; }
   }
-  if (fp) { const t = S.tokens[fp.id]; if (!t) setFirstPerson(null); else { camera.position.lerp(new THREE.Vector3(t.x / U, 0.85, t.y / U), 0.35); camera.rotation.set(fp.pitch, fp.yaw, 0, "YXZ"); moving = true; } }
+  if (fp) { const t = S.tokens[fp.id]; if (!t) setFirstPerson(null); else { camera.position.lerp(new THREE.Vector3(t.x / U, 0.85 + (lvOf(t) === 0 ? lift0(t.x / U, t.y / U) : 0), t.y / U), 0.35); camera.rotation.set(fp.pitch, fp.yaw, 0, "YXZ"); moving = true; } }
   const own = !S.isGM && !fp && tokens.get(walkingId)?.group.position;
   if (own && (own.x !== followed.x || own.z !== followed.z)) {   // slide the view, keeping the zoom and angle you chose
     followed.copy(own);

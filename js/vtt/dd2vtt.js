@@ -156,6 +156,7 @@ export async function applyDD2VTT(data, mode = "merge") {
   let n = 0;
   const own = (o) => (o.vehicle ? { vehicle: o.vehicle } : {});
   for (const [vid, v] of Object.entries(data.vehicles || {})) changes[`map/vehicles/${vid}`] = v;
+  if (L == null) for (const part of ["heights", "slopes"]) for (const [k, v] of Object.entries(data.hills?.[part] || {})) changes[`map/${part}/${k}`] = v;   // hills are the ground floor's
   for (const f of data.floors || []) changes[`map/floors/${id("f", n++)}`] = { lv: 0, ...f, ...onFloor };
   for (const w of data.walls) changes[`map/walls/${id("w", n++)}`] = { lv: 0, ...w, ...onFloor };
   for (const r of data.roofs || []) changes[`map/roofs/${id("r", n++)}`] = { lv: 0, ...r, ...onFloor };

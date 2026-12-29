@@ -1,4 +1,6 @@
-# Geez 3D VTT
+# Geez 3D VTT with terrain
+
+A fork of Geez3DVtt whose ground floor can have hills. It keeps its own data (`geez3d-terrain/`).
 
 The table shows Blockfolk figures and code-built props over walls, floors, doors and roofs painted in code. No model files.
 

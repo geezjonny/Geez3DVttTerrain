@@ -18,6 +18,8 @@ import { loadArt } from "./tokenpics.js";
 import { grown, MAX_CELLS } from "./bounds.js";
 import { applyElevation } from "./elevation.js";
 import { paintAnim } from "./anim.js";
+import { SHAPES, changesOf, groundY, shape } from "./terrain.js";
+import { toast } from "./dd2vtt.js";
 import { hasParts } from "./vehicles.js";
 import { planClear, CLEAR_KINDS } from "./clear.js";
 import { FLAT_COLOR, FLOORS, ROOFS, WALLS } from "./codetex.js";
@@ -156,6 +158,7 @@ const KP = {
   door: { key: "obj:door", label: "Doors", mats: WALL_MATS, fixed: "place", door: true }, roof: { key: "roof", label: "Roofs", mats: ROOF_MATS },
   shell: { key: "shell", label: "Shell" },
   elevation: { key: "elevation", label: "Elevation" },
+  hills: { key: "hills", label: "Hills" },
   room: { key: "room", label: "Room", fixed: "place" }, object: { key: "obj:", label: "Objects", fixed: "place", object: true }, prop: { key: "prop", label: "Props", props: true, fixed: "place" },
   fog: { key: "fog", label: "Fog" }, anim: { key: "anim", label: "Animation" }, label: { key: "label", label: "Labels", fixed: "place" },
   clear: { key: "clear", label: "Clear", fixed: "place" },
@@ -168,6 +171,14 @@ const ANIM_ARROWS = { n: ["↑", "up"], w: ["←", "left"], still: ["•", "nowh
 const animHTML = () => `<div class="fog-modes"><button type="button" class="swatch" data-anim-mode="apply">Apply</button><button type="button" class="swatch" data-anim-mode="erase">Erase</button></div>
   <span>Flows toward</span><div class="fog-modes" role="group" aria-label="Flows toward">${Object.entries(ANIM_ARROWS).map(([v, [a, l]]) => `<button type="button" class="swatch" data-anim-dir="${v}" title="Flows ${l}" aria-label="Flows ${l}">${a}</button>`).join("")}</div>
   <label>Speed <select data-anim-speed><option value="1">Slow</option><option value="2" selected>Medium</option><option value="3">Fast</option></select></label>`;
+const hills = { mode: "hill", size: 3 };
+const hillsHTML = () => `<div class="fog-modes" role="group" aria-label="Shape">${Object.entries(SHAPES).map(([v, l]) => `<button type="button" class="swatch" data-hill="${v}">${l}</button>`).join("")}</div>
+  <label>Size <select data-hill-size>${[1, 2, 3, 4, 5, 7, 9].map((n) => `<option${n === hills.size ? " selected" : ""}>${n}</option>`).join("")}</select></label><div class="tok-hint">Drag over the ground floor. Hill and Valley are round, the others work square by square.</div>`;
+// The stroke shows at once on this screen and is saved, as one undo step, when the button goes up.
+function shapeAt(p) {
+  const c = cellOf(p), cell = [(c.x - 20) / 40, (c.y - 20) / 40], { x, y, cols, rows } = mapSize();
+  if (shape(drag.after, cell, hills.mode, hills.size, drag.shaped, drag.flat, (i, j) => i >= x && j >= y && i < x + cols && j < y + rows)) { Object.assign(S.map, drag.after); S.refresh3d?.(); }
+}
 let clearKind = "", clearMode = null;   // Clear: what it takes, and "area" / "single" once picked
 const clearHTML = () => `<label>What <select data-clear-kind>${Object.entries(CLEAR_KINDS).map(([v, l]) => `<option value="${v}"${v === clearKind ? " selected" : ""}>${l}</option>`).join("")}</select></label>
   <div class="fog-actions"><button type="button" data-clear-all="all" title="Every floor">All</button><button type="button" data-clear-all="floor" title="The floor you are on">Entire floor</button></div>
@@ -210,7 +221,7 @@ function optionsHTML(k) {
   else h += ["default", ...(c.mats || [])].map((m) => `<option value="${m}">${m}</option>`).join("");
   return h;
 }
-const winHTML = (k) => { const c = KP[k]; return k === "shell" ? `<label>Style <select data-shell-style>${ROOF_STYLES.map(([v, name]) => `<option value="${v}"${v === shell.style ? " selected" : ""}>${name}</option>`).join("")}</select></label><label><input type="checkbox" data-shell-open${shell.open ? " checked" : ""}> Open top</label>` : k === "room" ? roomHTML() : k === "clear" ? clearHTML() : k === "anim" ? animHTML() : k === "elevation" ? `<label class="elev-value">Height <input data-elev type="number" step="5" value="${curElev}"></label><div class="bt-recent elev-presets">${SEED.elevation.map((v) => chipHTML(k, v)).join("")}</div>` : `<div class="bt-recent"></div>${c.props ? `<div class="bt-recent bt-fixed">${SOURCES.map((v) => chipHTML(k, v)).join("")}</div>` : ""}<select data-more aria-label="More ${c.label}">${optionsHTML(k)}</select>`
+const winHTML = (k) => { const c = KP[k]; return k === "shell" ? `<label>Style <select data-shell-style>${ROOF_STYLES.map(([v, name]) => `<option value="${v}"${v === shell.style ? " selected" : ""}>${name}</option>`).join("")}</select></label><label><input type="checkbox" data-shell-open${shell.open ? " checked" : ""}> Open top</label>` : k === "room" ? roomHTML() : k === "clear" ? clearHTML() : k === "anim" ? animHTML() : k === "hills" ? hillsHTML() : k === "elevation" ? `<label class="elev-value">Height <input data-elev type="number" step="5" value="${curElev}"></label><div class="bt-recent elev-presets">${SEED.elevation.map((v) => chipHTML(k, v)).join("")}</div>` : `<div class="bt-recent"></div>${c.props ? `<div class="bt-recent bt-fixed">${SOURCES.map((v) => chipHTML(k, v)).join("")}</div>` : ""}<select data-more aria-label="More ${c.label}">${optionsHTML(k)}</select>`
   + (c.door ? `<button type="button" class="swatch bt-win" data-win title="Windows never open; sight passes">Window</button>` : "")
   + (c.key === "floor" ? `<div class="fog-modes"><button type="button" data-floor-mode="paint">Paint</button><button type="button" data-floor-mode="cut" title="Drag to cut away the map picture, showing the floor below">Cut picture</button><button type="button" data-floor-mode="restore" title="Drag over a cut to put the picture back">Restore</button></div><label class="bt-walls"><input type="checkbox" data-walls ${wallsAround ? "checked" : ""}> Draw walls around it</label>` : "")
   + (k === "fog" ? `<div class="fog-modes"><button type="button" data-fog-mode="reveal">Reveal</button><button type="button" data-fog-mode="cover">Cover</button><button type="button" data-fog-mode="clear">Clear</button></div><div class="fog-actions"><button type="button" data-fog-all="reveal">Clear all</button><button type="button" data-fog-all="cover">Cover all</button></div>` : "")
@@ -232,6 +243,7 @@ function syncPalette() {
     w.body.querySelectorAll("[data-floor-mode]").forEach((b) => b.classList.toggle("on", b.dataset.floorMode === floorMode));
     w.body.querySelectorAll("[data-anim-mode]").forEach((b) => b.classList.toggle("on", b.dataset.animMode === anim.mode));
     w.body.querySelectorAll("[data-anim-dir]").forEach((b) => b.classList.toggle("on", b.dataset.animDir === anim.dir));
+    w.body.querySelectorAll("[data-hill]").forEach((b) => b.classList.toggle("on", b.dataset.hill === hills.mode));
     w.body.querySelectorAll("[data-clear-mode]").forEach((b) => b.classList.toggle("on", b.dataset.clearMode === clearMode));
   }
 }
@@ -244,13 +256,14 @@ function pick(kind, v) {
 function activate(kind) { bt.kind = kind; applyPal(); }
 function kindWin(kind) {
   if (kw[kind]) return kw[kind];
-  const c = KP[kind], at = { floor: [190, 90], anim: [190, 260], wall: [370, 90], door: [550, 90], roof: [730, 90], shell: [730, 90], room: [370, 90], clear: [550, 260], elevation: [910, 260], prop: [190, 260], object: [370, 260] }[kind] || [190, 90];   // side by side
+  const c = KP[kind], at = { floor: [190, 90], anim: [190, 260], hills: [190, 260], wall: [370, 90], door: [550, 90], roof: [730, 90], shell: [730, 90], room: [370, 90], clear: [550, 260], elevation: [910, 260], prop: [190, 260], object: [370, 260] }[kind] || [190, 90];   // side by side
   const w = kw[kind] = floatWindow({ id: "pal-" + kind, title: c.label, x: at[0], y: at[1], hidden: true }); w.body.className += " palkind";
   w.body.innerHTML = winHTML(kind); renderRecent(kind);
   if (kind === "shell") w.body.insertAdjacentHTML("beforeend", `<div class="tok-hint">${HINT.shell}</div>`);
   w.body.addEventListener("click", (e) => {
     if (e.target.closest("[data-pal-natural]")) { palColor = ""; w.body.querySelector('[data-pal="color"]').value = "#ffffff"; return; }
     const ab = e.target.closest("[data-anim-mode], [data-anim-dir]"); if (ab) { if (ab.dataset.animDir) Object.assign(anim, { dir: ab.dataset.animDir, mode: "apply" }); else anim.mode = ab.dataset.animMode; syncPalette(); return; }
+    const hb = e.target.closest("[data-hill]"); if (hb) { hills.mode = hb.dataset.hill; syncPalette(); return; }
     const cm = e.target.closest("[data-clear-mode]"); if (cm) { clearMode = cm.dataset.clearMode; syncPalette(); return; }
     const ca = e.target.closest("[data-clear-all]"); if (ca) return clearAll(ca.dataset.clearAll);
     const fm = e.target.closest("[data-fog-mode]"); if (fm) { fogMode = fm.dataset.fogMode; syncPalette(); return; }
@@ -260,7 +273,7 @@ function kindWin(kind) {
     const chip = e.target.closest("[data-v]"); if (chip) { if (kind === "floor") floorMode = "paint"; pick(kind, chip.dataset.v); }
     const elev = e.target.closest("button[data-elev]"); if (elev) { curElev = Number(elev.dataset.elev); w.body.querySelector("input[data-elev]").value = curElev; bt.kind = kind; applyPal(); }
   });
-  w.body.addEventListener("change", (e) => { if (e.target.matches("[data-shell-style]")) { shell.style = e.target.value; return; } if (e.target.matches("[data-shell-open]")) { shell.open = e.target.checked; return; } if (kind === "elevation" && e.target.matches("[data-elev]")) { curElev = Number(e.target.value) || 0; return; } if (e.target.matches("[data-room]")) { room[e.target.dataset.room] = e.target.value; return; } if (e.target.matches("[data-room-prop]")) { room.props[e.target.checked ? "add" : "delete"](e.target.dataset.roomProp); w.body.querySelector("[data-room-count]").textContent = room.props.size; return; } if (e.target.matches("[data-clear-kind]")) { clearKind = e.target.value; return; } if (e.target.matches("[data-anim-speed]")) { anim.speed = e.target.value; return; } if (e.target.matches("[data-walls]")) { wallsAround = e.target.checked; return; } if (e.target.matches("[data-more]") && e.target.value) { pick(kind, e.target.value); e.target.value = ""; } });
+  w.body.addEventListener("change", (e) => { if (e.target.matches("[data-hill-size]")) { hills.size = Number(e.target.value); return; } if (e.target.matches("[data-shell-style]")) { shell.style = e.target.value; return; } if (e.target.matches("[data-shell-open]")) { shell.open = e.target.checked; return; } if (kind === "elevation" && e.target.matches("[data-elev]")) { curElev = Number(e.target.value) || 0; return; } if (e.target.matches("[data-room]")) { room[e.target.dataset.room] = e.target.value; return; } if (e.target.matches("[data-room-prop]")) { room.props[e.target.checked ? "add" : "delete"](e.target.dataset.roomProp); w.body.querySelector("[data-room-count]").textContent = room.props.size; return; } if (e.target.matches("[data-clear-kind]")) { clearKind = e.target.value; return; } if (e.target.matches("[data-anim-speed]")) { anim.speed = e.target.value; return; } if (e.target.matches("[data-walls]")) { wallsAround = e.target.checked; return; } if (e.target.matches("[data-more]") && e.target.value) { pick(kind, e.target.value); e.target.value = ""; } });
   w.body.addEventListener("input", (e) => { const p = e.target.dataset.pal; if (!p) return; if (p === "rot") palRot = +e.target.value || 0; if (p === "scale") { palScale = Math.max(.1, Math.min(30, +e.target.value || 1)); e.target.value = palScale; } if (p === "color") palColor = e.target.value; if (p === "rrot") palRandomRot = e.target.checked; if (p === "rscale") palRandomScale = e.target.checked; if (p === "flip") palFlip = e.target.checked; });
   if (kind === "elevation") w.body.addEventListener("input", (e) => { if (e.target.matches("input[data-elev]")) curElev = Number(e.target.value) || 0; });
   w.el.addEventListener("pointerdown", () => activate(kind));   // touching a window makes it the one you draw with
@@ -365,6 +378,7 @@ const BUILD = [
   ["wall", "Walls", '<path d="M2 4h20v16H2ZM2 12h20M8 4v8m8 0v8"/>'],
   ["floor", "Floors", '<path d="m12 3 10 9-10 9L2 12Zm-5 4 10 10M7 17 17 7"/>'],
   ["anim", "Animation", '<path d="M2 7q2.5-3 5 0t5 0 5 0 5 0M2 13q2.5-3 5 0t5 0 5 0 5 0M2 19q2.5-3 5 0t5 0 5 0 5 0"/>'],
+  ["hills", "Hills", '<path d="M2 19c4 0 5-11 9-11s4 6 6 6 3 5 5 5ZM4 7l2-2 2 2"/>'],
   ["door", "Doors and windows", '<path d="M4 21V3h16v18M7 21V5h10v16M13 13h1"/>'],
   ["prop", "Props", '<path d="m3 6 9-4 9 4v12l-9 4-9-4Zm0 0 9 4 9-4M12 10v12"/>'],
   ["shell", "Shell", '<path d="M3 21V9l9-6 9 6v12H3ZM8 21v-7h8v7M3 9h18"/>'],
@@ -549,6 +563,11 @@ export function toolDown(e, p) {
     else put(`map/labels/${uid("l")}`, { x: c.x, y: c.y, text, size: labelSettings.size, color: labelSettings.color, rot: 0, lv: S.level ?? 0, ...onShip() });
     rememberLabel(text); renderLabelWindow();
   }
+  else if (t === "hills") {
+    if ((S.level ?? S.map.level ?? 0) !== 0) { toast("Hills are on the ground floor"); return true; }
+    const before = { heights: S.map.heights || {}, slopes: S.map.slopes || {} };
+    drag = { type: "hills", before, after: { heights: { ...before.heights }, slopes: { ...before.slopes } }, shaped: new Map(), flat: groundY(S.map, p.x / 40, p.y / 40) }; capture(e); shapeAt(p);
+  }
   else if (t === "prop") placeProp(p);
   else if (t === "wall") beginSegment("wall", e, p);
   else if (t === "floor" && floorMode !== "paint") { const c = openCell(p); drag = { type: "cut", mode: floorMode, a: c, b: c }; capture(e); preview(); }
@@ -568,6 +587,7 @@ function ghostSegments() {
 // The element under the pointer keeps the drag: the flat layer in top-down, the 3D canvas in the angled view.
 const capture = (e) => (e.target.ownerSVGElement ? $("#map") : e.target).setPointerCapture(e.pointerId);
 function preview() {
+  if (drag?.type === "hills") return;
   const l = $("#preview"); l.textContent = ""; S.v3d?.preview(drag && drag.type !== "propmove" ? ghostSegments() : []); if (!drag || drag.type === "propmove") return;
   if (drag.type === "wall") el("line", { x1: drag.a.x, y1: drag.a.y, x2: drag.b.x, y2: drag.b.y, class: "wall ghost" }, l);
   else if (drag.type === "door") for (const [x1, y1, x2, y2] of ghostSegments()) el("line", { x1, y1, x2, y2, class: "doorbar ghost" }, l);
@@ -575,6 +595,7 @@ function preview() {
 }
 export function toolMove(e, p) {
   if (!drag) return false;
+  if (drag.type === "hills") { shapeAt(p); return true; }
   if (drag.type === "propmove") {
     if (Math.hypot(p.x - drag.x0, p.y - drag.y0) > 6) drag.moved = true;
     if (drag.moved) { const c = cellOf(p), a = S.map.props[drag.id]; drag.to = c; drag.el.setAttribute("transform", `translate(${c.x - a.x} ${c.y - a.y})`); }
@@ -588,6 +609,11 @@ export function toolUp() {
   const d = drag;
   if ((d.type === "wall" || d.type === "door") && d.pending && !d.moved) { preview(); return true; }
   drag = null; preview();
+  if (d.type === "hills") {
+    const changes = changesOf(d.before, d.after); Object.assign(S.map, d.before);   // undo reads what was there from S.map
+    if (Object.keys(changes).length) { patch(changes); Object.assign(S.map, d.after); }
+    return true;
+  }
   if (d.type === "propmove") {
     if (d.moved && d.to) patch({ [`map/props/${d.id}/x`]: d.to.x, [`map/props/${d.id}/y`]: d.to.y });
     else if (!d.moved && S.tool === "prop") placeProp({ x: d.x0, y: d.y0 });   // a plain click on a prop while placing still places

@@ -34,6 +34,7 @@ export function floorRecord(state, lv, opts = {}) {
   const rec = {};
   const elevation = {};
   const paint = cellsOf(map.floors, lv, FLOORS, "stone", (k, r) => { if (num(r.elev)) elevation[k] = num(r.elev); });
+  if (lv === 0) for (const part of ["heights", "slopes"]) if (Object.keys(map[part] || {}).length) rec[part] = { ...map[part] };
   if (Object.keys(paint).length) rec.paint = paint;
   if (Object.keys(elevation).length) rec.elevation = elevation;
   const walls = {};

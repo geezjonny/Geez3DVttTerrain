@@ -2,6 +2,15 @@
 
 ## 2026-12-29
 
+- **This is a fork of Geez3DVtt with hills** (`js/vtt/terrain.js`, the same rule as GeezViewer). Its data lives in `geez3d-terrain/`, so it never touches the live table; characters still come from the same sheets.
+- Build > Hills: hill, valley, raise, lower, flatten, smooth, reset; a whole stroke is one undo. GeezViewer maps bring their hills, and exports keep them.
+- Ground, walls, doors, roofs, props, traps, labels, tokens, ruler, areas, shots and first person follow the ground. Straight down it lies flat, with high ground lighter and low ground darker.
+- Checked: 317 tests, and `tools/terrain-check.cjs` in a browser on a table kept in memory. Not tried on the real database, nor with players.
+- Limits: hills are on the ground floor only, so one higher than a wall pokes through the floor above. The brick look stays flat. Sight, cover, movement cost and distance ignore height.
+- To take over changes from Geez3DVtt: `git fetch geez3dvtt`, then `git merge geez3dvtt/main`.
+
+### From Geez3DVtt, same day
+
 - **New from the kit:** 162 props (with a Cave group), 15 floors, 15 walls, 10 roofs, each with a flat pattern for the map view.
 - The lists of surfaces and of these props now come from the kit (`codetex.js`, `propmodels.js`), so new ones show up after `publish.py` without typing them here.
 - Checked: 314 tests pass, and GeezViewer's 63 buildings through the importer. Not tried on a live table.
