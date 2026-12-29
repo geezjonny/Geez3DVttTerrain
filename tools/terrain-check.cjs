@@ -1,4 +1,4 @@
-// node tools/terrain-check.cjs [folder for pictures] [GeezViewer map file]: opens the GM page on a table kept in memory (never the real database),
+// node tools/terrain-check.cjs [folder for pictures] [GeezCreateAPI map file]: opens the GM page on a table kept in memory (never the real database),
 // builds a hill with things on it, and checks that everything stands on it and the pointer finds it.
 const { spawn } = require("child_process"), path = require("path"), fs = require("fs");
 const { chromium } = require(process.env.PLAYWRIGHT || "C:/Users/jonge/AppData/Roaming/npm/node_modules/@playwright/mcp/node_modules/playwright");
@@ -77,9 +77,9 @@ const start = {
       ok(await run("return (globalThis.__tree.tokens.t1.lv ?? 0) === 0"), "a token dragged out of the mouth is on the ground again");
     }
     await run("const { patch } = await import('/js/store.js'); await patch({ 'map/level': 0 })");
-    if (process.argv[3]) {   // a map file from GeezViewer
+    if (process.argv[3]) {   // a map file from GeezCreateAPI
       const json = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
-      ok(await page.evaluate(async (j) => { const { parseGeezMap, applyGeezMap } = await import("/js/vtt/geezmap.js"); await applyGeezMap(parseGeezMap(j), "new"); return JSON.stringify([Object.keys(globalThis.__tree.map.heights || {}).length, Object.values(globalThis.__tree.map.walls || {}).filter((w) => w.h).length]); }, json) === JSON.stringify([Object.values(json.floors).reduce((n, f) => n + Object.keys(f.heights || {}).length, 0), Object.values(json.floors).reduce((n, f) => n + Object.values(f.walls || {}).filter((w) => w.h).length, 0)]), "a GeezViewer map brings its hills and tall walls");
+      ok(await page.evaluate(async (j) => { const { parseGeezMap, applyGeezMap } = await import("/js/vtt/geezmap.js"); await applyGeezMap(parseGeezMap(j), "new"); return JSON.stringify([Object.keys(globalThis.__tree.map.heights || {}).length, Object.values(globalThis.__tree.map.walls || {}).filter((w) => w.h).length]); }, json) === JSON.stringify([Object.values(json.floors).reduce((n, f) => n + Object.keys(f.heights || {}).length, 0), Object.values(json.floors).reduce((n, f) => n + Object.values(f.walls || {}).filter((w) => w.h).length, 0)]), "a GeezCreateAPI map brings its hills and tall walls");
       await page.waitForTimeout(2500); await run("S.v3d.frameMap?.()"); await shot("imported");
     }
     ok(!errors.length, "no errors on the page"); errors.slice(0, 5).forEach((e) => console.log(e.slice(0, 600)));

@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- New from the core: 13 items (ring to key) and faces for characters. GeezViewer is now called GeezCreateAPI.
+- Checked: all tests pass.
 - **Caves you walk down into** (`js/vtt/caves.js`, Tunnel tool) and walls up to four storeys, also from GeezViewer maps.
 - The shared files moved to `js/core/`, as in Geez3DVtt. A merge from there meets the same moves.
 - Checked: 321 tests, and every page loads without errors. `tools/terrain-check.cjs` passes too; it stalled on a busy PC because its server turned files away, fixed.
