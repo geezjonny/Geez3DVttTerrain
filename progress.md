@@ -2,6 +2,10 @@
 
 ## 2026-12-29
 
+- **The LEGO look (Bricks) is gone**: its figure and hair shapes had no clear licence. No more Look choice; a table saved as Bricks opens in the normal look. Blast rubble is plain chunks and boards.
+- "Edit in monster creator" is now always in the token menu.
+- Checked: all 215 tests, the creators, and the table in a browser with a fake database. Not tried: that menu item by click, real character sheets.
+- Left: the old shapes are still in this public repo's git history, and the pictures in `token/` have no recorded source.
 - GeezCreateAPI is now called GeezAPI (folder and GitHub repo); the paths to it follow.
 - `js/core/blockfolk.js` refreshed from the kit. Checked: 244 tests and `tools/terrain-check.cjs`.
 - New from the core: 13 items (ring to key) and faces for characters. GeezViewer is now called GeezCreateAPI.
