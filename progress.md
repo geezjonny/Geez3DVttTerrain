@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- GeezCreateAPI is now called GeezAPI (folder and GitHub repo); the paths to it follow.
+- `js/core/blockfolk.js` refreshed from the kit. Checked: 244 tests and `tools/terrain-check.cjs`.
 - New from the core: 13 items (ring to key) and faces for characters. GeezViewer is now called GeezCreateAPI.
 - Checked: all tests pass.
 - **Caves you walk down into** (`js/vtt/caves.js`, Tunnel tool) and walls up to four storeys, also from GeezViewer maps.

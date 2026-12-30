@@ -1,4 +1,4 @@
-// The shape of the land and of the caves under it, for GeezCreateAPI, the VTT and the games. Pure: no DOM, no three.js.
+// The shape of the land and of the caves under it, for GeezAPI, the VTT and the games. Pure: no DOM, no three.js.
 // map.heights: how high a square is, map.slopes: 1 a square that leans towards its neighbours, 2 a ramp, which leans only towards other
 // ramps. Keys are "x,y" for the ground and "x,y,-1" for the floor below it, which holds the caves. Heights are in thirds of a wall
 // and count from the same zero on both floors, so a cave floor can lie level with the ground outside: there you walk in.
